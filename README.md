@@ -9,7 +9,7 @@
 - **全国知识库已批准**：1,304 份文档、1,308 个 chunks；34 个省级行政区建档，32 个有本次重点资源条目；正式方案采用本地 BM25-style，不调用或部署 RAGFlow。
 - **生产环境已部署并完成运维演练**：阿里云深圳 ECS 运行 PostgreSQL、独立 API/Worker、共享 Caddy HTTPS；正式地址为 `https://39.108.174.91/api/v1`，使用 Let’s Encrypt 短期 IP 证书并由 Caddy 自动续期，无需购买域名；加密备份、隔离恢复、监控与镜像回滚均已实测。
 - **真实能力验收**：高德 Web 服务 POI/路线、Open-Meteo 天气和本地 BM25 已通过小流量 Live 验收；LLM 当前仍受外部账户额度或服务器连通性影响，失败时会显式标记 `degraded=true` 并回退到确定性规划器。
-- **正式签名 APK 已产出**：[旅游规划agent-v1.0.0.apk](03-发布包/旅游规划agent-v1.0.0.apk)，RSA-4096，APK Signature Scheme v2/v3 已验证，默认直连上述生产地址。
+- **正式签名 APK 已产出**：[travel-assistant-agent-v1.0.0.apk](03-发布包/travel-assistant-agent-v1.0.0.apk)，RSA-4096，APK Signature Scheme v2/v3 已验证，默认直连上述生产地址。
 - **开源仓库**：[Zzhian000/travel-assistant-agent](https://github.com/Zzhian000/travel-assistant-agent)；
   [v1.0.0 Release](https://github.com/Zzhian000/travel-assistant-agent/releases/tag/v1.0.0)
   用于分发 APK，不上架应用商店。

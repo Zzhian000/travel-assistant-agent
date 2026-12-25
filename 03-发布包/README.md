@@ -5,7 +5,7 @@ Demo APK 仅保留作离线演示与回归对照。
 
 | 文件 | 说明 |
 | --- | --- |
-| [旅游规划agent-v1.0.0.apk](旅游规划agent-v1.0.0.apk) | 正式签名 Release APK；默认连接 `https://39.108.174.91/api/v1`，RSA-4096，APK Signature Scheme v2/v3 已验证 |
+| [travel-assistant-agent-v1.0.0.apk](travel-assistant-agent-v1.0.0.apk) | 正式签名 Release APK；默认连接 `https://39.108.174.91/api/v1`，RSA-4096，APK Signature Scheme v2/v3 已验证 |
 | [正式版安装与使用说明.md](正式版安装与使用说明.md) | 正式 APK 安装、联网、隐私和已知边界 |
 | [旅游规划agent-demo-v1.0.0.apk](旅游规划agent-demo-v1.0.0.apk) | 历史内部 Demo 签名 APK，零 Key 离线演示；不要用于覆盖正式版 |
 | [SHA256SUMS.txt](SHA256SUMS.txt) | 两个 APK 的 SHA-256 校验值 |

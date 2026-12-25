@@ -111,7 +111,7 @@ python scripts/benchmark.py
 - [后端说明](backend/README.md)
 - [产品文档重构交付](../01-产品文档/重构交付_v1.0/README.md)
 - [可运行 Demo 验收报告](../02-交付材料/可运行Demo验收报告_2026-12-25.md)
-- [正式签名 APK v1.0.0](../03-发布包/旅游规划agent-v1.0.0.apk)
+- [正式签名 APK v1.0.0](../03-发布包/travel-assistant-agent-v1.0.0.apk)
 - [历史 Demo APK](../03-发布包/旅游规划agent-demo-v1.0.0.apk)
 
 ## 上线边界

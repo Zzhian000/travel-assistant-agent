@@ -5,7 +5,7 @@
 
 ## 下载与校验
 
-- APK：`旅游规划agent-v1.0.0.apk`
+- APK：`travel-assistant-agent-v1.0.0.apk`
 - SHA-256：`55d53c2d7342dccabe2812780de76f232c24f7d32b9524a48186950d6cc64f17`
 - 包名：`com.tripassistant.app`
 - 最低系统：Android 8.0（API 26）
