@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import logging
 from pathlib import Path
 
 import pytest
@@ -13,6 +14,7 @@ from app.contract_rag import search_contract
 from app.contract_schemas import RagSearchRequest
 from app.database import Database
 from app.errors import ApiError
+from app.graph import _schedule_day
 from app.main import create_app
 from app.providers import ProviderHub, RAGFlowClient
 
@@ -120,6 +122,139 @@ def test_environment_overrides_canonical_names_aliases_and_secret_redaction(monk
     assert blank_template.anonymous_token_ttl_days == 90
     assert blank_template.memory_default_enabled is False
     assert blank_template.memory_retention_days == 365
+
+
+def test_schedule_day_preserves_candidate_coordinates_for_live_route_lookup():
+    calls: list[dict[str, object]] = []
+
+    class FakeHub:
+        def estimate_route(self, origin, destination, date_value, *, mode, city):
+            calls.append(
+                {
+                    "origin": origin,
+                    "destination": destination,
+                    "date": date_value,
+                    "mode": mode,
+                    "city": city,
+                }
+            )
+            return {
+                "provider": "amap",
+                "status": "sourced",
+                "duration_minutes": 20,
+                "distance_meters": 1500,
+                "mode": mode,
+            }
+
+    scheduled, legs = _schedule_day(
+        [
+            {
+                "evidence_id": "ev_1",
+                "name": "西湖",
+                "coordinates": [120.15, 30.25],
+                "duration_minutes": 60,
+            },
+            {
+                "evidence_id": "ev_2",
+                "name": "浙江省博物馆",
+                "coordinates": [120.16, 30.26],
+                "duration_minutes": 90,
+            },
+        ],
+        day_index=1,
+        date_value="2027-04-10",
+        brief={
+            "destination": "杭州",
+            "start_date": "2027-04-10",
+            "end_date": "2027-04-10",
+            "transport_modes": ["public_transit"],
+        },
+        hub=FakeHub(),
+    )
+
+    assert scheduled["items"][0]["coordinates"] == [120.15, 30.25]
+    assert calls[0]["origin"]["coordinates"] == [120.15, 30.25]
+    assert calls[0]["destination"]["coordinates"] == [120.16, 30.26]
+    assert legs[0]["provider"] == "amap"
+
+
+def test_openai_planner_accepts_fenced_json_from_compatible_model(tmp_path, monkeypatch):
+    settings = Settings(
+        database_url=f"sqlite:///{tmp_path / 'fenced-llm.db'}",
+        app_mode="live",
+        inline_worker=False,
+        llm_provider="openai_compatible",
+        llm_base_url="https://llm.example.invalid/v1",
+        llm_api_key="test-model-key",
+        llm_model="test-model",
+        map_provider="amap",
+        amap_api_key="test-map-key",
+        weather_provider="open_meteo",
+        rag_provider="local",
+    )
+    database = Database(settings)
+    database.init()
+
+    class FakeResponse:
+        status_code = 200
+
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {
+                "usage": {"total_tokens": 80},
+                "choices": [
+                    {
+                        "message": {
+                            "content": (
+                                "```json\n"
+                                '{"days":[{"date":"2027-04-10","evidence_ids":["ev_1"]}]}'
+                                "\n```"
+                            )
+                        }
+                    }
+                ],
+            }
+
+    import app.providers as providers
+
+    monkeypatch.setattr(providers.httpx, "post", lambda *args, **kwargs: FakeResponse())
+    try:
+        with database.session() as session:
+            hub = ProviderHub(
+                settings,
+                session,
+                device_id="dsc_fenced",
+                session_id="sess_fenced",
+                trip_id="trip_fenced",
+                task_id="task_fenced",
+            )
+            result = hub.maybe_plan_with_llm(
+                brief={"destination": "杭州"},
+                candidates=[{"evidence_id": "ev_1", "name": "西湖"}],
+                dates=["2027-04-10"],
+            )
+    finally:
+        database.dispose()
+
+    assert result.provider == "openai_compatible"
+    assert result.status == "sourced"
+    assert result.choices == [{"date": "2027-04-10", "evidence_ids": ["ev_1"]}]
+
+
+def test_app_suppresses_http_client_urls_that_can_contain_api_keys(tmp_path):
+    logger_names = ("httpx", "httpcore", "httpx2", "httpcore2")
+    for logger_name in logger_names:
+        logging.getLogger(logger_name).setLevel(logging.INFO)
+    create_app(
+        Settings(
+            database_url=f"sqlite:///{tmp_path / 'http-logging.db'}",
+            app_mode="demo",
+        )
+    )
+
+    assert all(logging.getLogger(name).level == logging.WARNING for name in logger_names)
 
 
 def test_demo_ignores_keys_and_live_readiness_fails_closed(tmp_path):

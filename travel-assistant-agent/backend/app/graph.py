@@ -471,6 +471,7 @@ def _schedule_day(
             "duration_minutes": int(candidate.get("duration_minutes") or 90),
             "evidence_id": candidate["evidence_id"],
             "place_id": candidate.get("place_id"),
+            "coordinates": candidate.get("coordinates"),
             "price": candidate.get("price"),
             "price_status": candidate.get("price_status", "unknown"),
             "locked": bool(candidate.get("locked"))

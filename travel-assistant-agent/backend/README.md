@@ -265,7 +265,7 @@ python scripts/benchmark.py --samples 12
 - `smoke-demo.json`：`python scripts/smoke.py`，零 Key、零网络调用，状态 `passed`。
 - `benchmark-demo.json` / `benchmark-demo.md`：12 冷 + 12 热样本；实际结果以文件中时间戳为准。
 - 当前本地 12 样本实测：冷 P50 133.603 ms / P95 153.516 ms，热 P50 126.600 ms / P95 158.512 ms；两档模型调用均为 0，热缓存命中率 100%。benchmark 使用显式、有限的基准配额（记录在报告 JSON），不关闭生产限流；本地零模型路径已足够快，热缓存收益主要体现在避免重复外部工具调用，报告不宣称未经稳定复测的加速倍数。
-- 全量自动化回归：`126 passed`（含单元、契约、集成、E2E、恢复、并发、安全、迁移、部署、第四轮竞态/记忆/时效/字段宽度回归与 provider 适配器测试）；所有最终命令均显式指向临时 `DATABASE_URL`。
+- 全量自动化回归：`166 passed`（含单元、契约、集成、E2E、恢复、并发、安全、迁移、部署、第四轮竞态/记忆/时效/字段宽度回归、provider 适配器与敏感 HTTP 日志回归）；所有最终命令均显式指向临时 `DATABASE_URL`。
 
 这些数值来自当前 Windows/Python/SQLite 机器的确定性 demo 快路径，只说明可测量基线；不构成对真实 LLM 无条件“100 倍”加速或 SLA 的承诺。
 
@@ -284,8 +284,8 @@ python scripts/benchmark.py --samples 12
 - 默认 seed POI/攻略是非实时演示资料；没有真实 provider 时，天气、票价、开放状态与路线只能是 `unknown`/`unverified`，出行前必须核验官方信息。
 - 匿名设备凭据无法跨设备找回；丢失设备只能停止使用旧设备或依赖服务端保留/清除策略。
 - 当前内置限流为数据库固定窗口（并非滑动窗口/令牌桶），多实例 PostgreSQL 可共享；面向公网前建议在反向代理/WAF 增加边缘限流、TLS、告警与集中日志治理。
-- 真实 provider 的契约字段、计费、配额、地域覆盖、有效期、许可证与响应稳定性仍需逐家做 live smoke；仓库测试只验证 adapter 请求/降级形状，不代表供应商当前可用。
-- 真实 PostgreSQL 运行、真实第三方 Key/RAGFlow 服务与真实 Nginx 二进制仍须在 staging/CI 验收；本机只完成临时 SQLite、mock provider、Compose 静态/配置与 Nginx 静态断言。
+- 生产已完成 PostgreSQL、独立 Worker、共享 Caddy HTTPS、高德 Web POI/路线、Open-Meteo 与本地 BM25 小流量 live smoke；LLM 当前从服务器访问超时会显式降级，尚未完成高并发/SLA 压测与外部监控 Webhook。
+- 仓库自动化测试使用临时 SQLite 与确定性 mock；真实供应商的账号配额、地域覆盖、计费、延迟和稳定性仍可能随外部条件变化，不能由 `/ready` 中“已配置”状态单独证明。
 - 性能报告是本地 demo 基线，不是线上 SLA；真实 LLM/地图/天气的 P50/P95、token、成本与失败率需在冻结环境复测。SQLite FTS5 与向量检索均未实现，不应对外宣称。
 - v1 不做预订、支付、票务库存、多人实时协作或跨设备同步；模型结果不得替代官方开放、票价、天气与安全信息。
 

@@ -10,7 +10,7 @@ from typing import Any
 
 import httpx
 
-DEFAULT_BASE_URL = "https://trip.39-108-174-91.sslip.io/api/v1"
+DEFAULT_BASE_URL = "https://39.108.174.91/api/v1"
 
 
 def _headers(access_token: str, **extra: str) -> dict[str, str]:
@@ -77,6 +77,7 @@ def run_remote_live_smoke(
     base_url: str,
     *,
     task_timeout_seconds: float = 90.0,
+    keep_session: bool = False,
 ) -> tuple[dict[str, Any], int]:
     base_url = base_url.rstrip("/")
     checks: list[dict[str, Any]] = []
@@ -235,20 +236,34 @@ def run_remote_live_smoke(
             }
         )
 
-        cleared = client.delete(
-            f"{base_url}/sessions/{auth['session']['session_id']}",
-            headers=_headers(token, **{"Idempotency-Key": f"remote-live-clear-{uuid.uuid4().hex}"}),
-        )
-        checks.append(
-            {
-                "step": "session_clear",
-                "passed": bool(
-                    cleared.status_code == 200
-                    and cleared.json().get("logically_deleted") is True
+        if keep_session:
+            checks.append(
+                {
+                    "step": "session_clear",
+                    "passed": True,
+                    "skipped_for_diagnostics": True,
+                    "session_id": auth["session"]["session_id"],
+                    "task_id": accepted["task_id"],
+                }
+            )
+        else:
+            cleared = client.delete(
+                f"{base_url}/sessions/{auth['session']['session_id']}",
+                headers=_headers(
+                    token,
+                    **{"Idempotency-Key": f"remote-live-clear-{uuid.uuid4().hex}"},
                 ),
-                "http_status": cleared.status_code,
-            }
-        )
+            )
+            checks.append(
+                {
+                    "step": "session_clear",
+                    "passed": bool(
+                        cleared.status_code == 200
+                        and cleared.json().get("logically_deleted") is True
+                    ),
+                    "http_status": cleared.status_code,
+                }
+            )
         passed = all(item.get("passed") is True for item in checks)
     return {
         "generated_at": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
@@ -265,8 +280,9 @@ def main() -> int:
     )
     parser.add_argument("--base-url", default=DEFAULT_BASE_URL)
     parser.add_argument("--output", type=Path)
+    parser.add_argument("--keep-session", action="store_true")
     args = parser.parse_args()
-    report, code = run_remote_live_smoke(args.base_url)
+    report, code = run_remote_live_smoke(args.base_url, keep_session=args.keep_session)
     output = args.output or Path(__file__).resolve().parents[1] / "reports" / "remote-live-smoke.json"
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")

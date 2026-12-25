@@ -19,12 +19,14 @@ from .config import Settings, get_settings
 from .database import Database
 from .errors import ApiError, api_error_handler, error_envelope
 from .limits import EdgeProtectionMiddleware
+from .providers import suppress_sensitive_http_client_logging
 from .worker import TaskWorker
 
 logger = logging.getLogger(__name__)
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
+    suppress_sensitive_http_client_logging()
     settings = settings or get_settings()
     database = Database(settings)
     database.init()

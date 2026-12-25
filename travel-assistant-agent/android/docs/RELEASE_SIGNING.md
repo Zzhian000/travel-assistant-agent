@@ -46,13 +46,16 @@ $env:JAVA_HOME = "D:\Andriod Studio\jbr"
 $env:ANDROID_HOME = "C:\Users\TA1J1J1AN\AppData\Local\Android\Sdk"
 $env:ANDROID_SDK_ROOT = $env:ANDROID_HOME
 $env:TRAVEL_RELEASE_PROPERTIES = "D:\codex_file\keys\travel-agent-release.properties"
-$env:TRAVEL_API_BASE_URL = "https://<生产域名>/api/v1"
+$env:TRAVEL_API_BASE_URL = "https://39.108.174.91/api/v1"
 
 Set-Location "D:\01_ai产品经理\00_作品集\旅游规划agent\travel-assistant-agent\android"
 .\scripts\build-release.ps1 `
   -PropertiesFile $env:TRAVEL_RELEASE_PROPERTIES `
   -ApiBaseUrl $env:TRAVEL_API_BASE_URL
 ```
+
+当前生产使用静态公网 IP 的 Let’s Encrypt 短期证书，不依赖购买域名；若服务器公网 IP
+变化，必须同步更新证书配置、服务端 `DOMAIN`/`PUBLIC_BASE_URL` 与 APK 默认地址。
 
 也可以直接用 Gradle：
 

@@ -216,7 +216,10 @@ def run_live_smoke() -> tuple[dict[str, Any], int]:
                 )
                 route: dict[str, Any] | None = None
                 with_coordinates = [
-                    item for item in candidates if isinstance(item.get("coordinates"), dict)
+                    item
+                    for item in candidates
+                    if isinstance(item.get("coordinates"), (list, tuple))
+                    and len(item["coordinates"]) == 2
                 ]
                 if len(with_coordinates) >= 2:
                     route = map_hub.estimate_route(

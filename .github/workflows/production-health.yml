@@ -17,7 +17,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          base="https://trip.39-108-174-91.sslip.io"
+          base="https://39.108.174.91"
           curl --fail --silent --show-error --max-time 15 "$base/api/v1/health" -o health.json
           curl --fail --silent --show-error --max-time 20 "$base/api/v1/ready" -o ready.json
           python - <<'PY'

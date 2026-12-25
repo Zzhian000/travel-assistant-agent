@@ -25,6 +25,7 @@ from .orm import (
     Trip,
     WorkerHeartbeat,
 )
+from .providers import suppress_sensitive_http_client_logging
 from .retention import cleanup_retention, expire_stale_clarifications
 from .security import new_id
 
@@ -1100,6 +1101,7 @@ def request_task_cancellation(
 
 
 def run_forever() -> None:
+    suppress_sensitive_http_client_logging()
     logging.basicConfig(
         level=getattr(logging, get_settings().log_level.upper(), logging.INFO),
         format="%(asctime)s %(levelname)s %(name)s %(message)s",

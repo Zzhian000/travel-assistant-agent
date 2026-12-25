@@ -7,10 +7,10 @@ Worker、8000/8001 均不对公网暴露。本文不适用于应用商店上架�
 ## 1. 服务器要求
 
 - 已安装 Docker Engine 与 Docker Compose v2；
-- 域名 A/AAAA 记录已解析到服务器公网 IP；
+- 正式自有域名需具备 A/AAAA 记录；当前无域名发布采用静态公网 IP 与 Let’s Encrypt 短期 IP 证书；
 - 阿里云安全组和系统防火墙开放 22、80、443；
 - 独立部署要求 80/443 空闲；已有 Caddy/Nginx 占用时使用共存覆盖层，不得停止已有站点；
-- 域名在中国大陆服务器上对外提供 Web 服务时，需由域名持有人确认 ICP 备案要求；
+- 使用正式域名在中国大陆服务器上对外提供 Web 服务时，需由域名持有人确认 ICP 备案要求；
 - 不在聊天、仓库、构建日志或 APK 中保存任何真实 Key。
 
 2GB 机器采用当前生产 compose 的内存预算：API 640MB、Worker 384MB、PostgreSQL 384MB、
@@ -20,14 +20,17 @@ Nginx 64MB，并为操作系统与 Docker 留出余量。若用户量或日志�
 
 2026-12-25 部署的服务器已有 `/opt/AI-Portfolio` 使用 Caddy 占用 80/443，因此生产使用：
 
-- 域名：`trip.39-108-174-91.sslip.io`（sslip.io 解析到 `39.108.174.91`）
+- 正式地址：`https://39.108.174.91`（无自有域名；Caddy v2.11.9 通过 Let’s Encrypt
+  `shortlived` profile 为公网 IP 签发约 7 天有效的证书并自动续期）
 - 项目目录：`/opt/travel-assistant-agent`
 - 共享网络：`career-evidence-agent-prod_default`
 - Caddy 上游：`travel-agent-api:8000`
 - 生产组合：`docker-compose.prod.yml:docker-compose.caddy.yml`
 
 该模式不启动本项目自带的 Nginx/Certbot 服务，不占用新的宿主端口；TLS 证书由现有 Caddy
-自动签发和续期。API、Worker、PostgreSQL 仍保持隔离，只有 API 额外接入共享反向代理网络。
+自动签发和续期。当前 Caddy 全局配置 `default_sni 39.108.174.91`，IP 站点显式使用
+`issuer acme { profile shortlived }`。API、Worker、PostgreSQL 仍保持隔离，只有 API
+额外接入共享反向代理网络。
 
 ## 2. 准备生产环境文件
 
@@ -40,10 +43,10 @@ chmod 600 .env.production
 至少填写：
 
 ```dotenv
-DOMAIN=<生产域名>
+DOMAIN=39.108.174.91
 LETSENCRYPT_EMAIL=<证书通知邮箱>
-PROXY_MODE=nginx
-TRAVEL_COMPOSE_FILE=docker-compose.prod.yml
+PROXY_MODE=caddy
+TRAVEL_COMPOSE_FILE=docker-compose.prod.yml:docker-compose.caddy.yml
 CADDY_NETWORK=career-evidence-agent-prod_default
 POSTGRES_USER=travel_agent
 POSTGRES_PASSWORD=<高熵且 URL-safe 的数据库密码>
@@ -106,12 +109,15 @@ docker compose \
 deploy/install_caddy_site.sh \
   --caddyfile /opt/AI-Portfolio/infra/Caddyfile \
   --container career-evidence-agent-prod-caddy-1 \
-  --domain trip.39-108-174-91.sslip.io \
+  --domain 39.108.174.91 \
   --upstream travel-agent-api:8000
 ```
 
 安装脚本会先备份现有 Caddyfile、调用 `caddy validate`，失败时自动恢复；成功后才重载 Caddy。
 `deploy/renew_tls.sh` 在 `PROXY_MODE=caddy` 下是明确的 no-op，因为现有 Caddy 负责续期。
+`install_caddy_site.sh` 识别 IPv4 后会生成显式 `https://` 站点和 `shortlived` profile；
+现有 Caddyfile 必须先在全局选项块配置 `default_sni 39.108.174.91` 以处理无 SNI 客户端。
+公网 IP 必须保持静态，`TLS_WARNING_DAYS=3` 用于提前发现续期失败。
 
 Nginx 挂载 `/etc/letsencrypt` 只读，并只把 80/443 映射到宿主机。API 容器启动时会执行
 数据库迁移，Worker 在 PostgreSQL 与 API 健康后启动。
@@ -125,8 +131,9 @@ curl -fsS "https://${DOMAIN}/api/v1/ready"
 ```
 
 上线验收时 `/ready` 必须是 `status=ready`、`degraded=false`、
-`capabilities.rag_ready=true`、`local_documents>=1304`。在本地 BM25 数据尚未导入前，
-该条件不成立，不能把服务标记为生产完成。
+`capabilities.rag_ready=true`、`local_documents>=1304`。该检查只证明供应商配置与基础
+服务就绪；真实地图、天气与 LLM 还需运行 `backend/scripts/remote_live_smoke.py`
+验收。LLM 不可达时任务会成功回退但必须显示 `degraded=true`，不能当作模型规划成功。
 
 ## 4. 本地 BM25 数据导入与验收
 

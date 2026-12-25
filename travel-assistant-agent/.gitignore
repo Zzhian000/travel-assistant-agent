@@ -8,7 +8,6 @@ keystore.properties
 local.properties
 
 # Runtime data, databases and logs
-data/
 *.db
 *.db-shm
 *.db-wal

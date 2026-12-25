@@ -4,13 +4,19 @@
 > 服务器已运行 PostgreSQL、独立 API/Worker、共享 Caddy HTTPS、本地 BM25 全国知识库、
 > 加密备份、恢复演练、监控与回滚演练；正式签名 APK v1.0.0 已构建。
 >
-> 验证：后端 163 项全量测试、Ruff、OpenAPI 通过；Android 50 项单测、lint、正式 Release 构建与 APK v2/v3 签名校验通过。
+> 验证：后端 166 项全量测试、Ruff、OpenAPI 通过；Android 50 项单测、lint、正式 Release 构建与 APK v2/v3 签名校验通过。
 >
-> 发布门槛：LLM、Open-Meteo 和本地 BM25 已真实通过；当前高德 Key 是平台类型不匹配的
-> `USERKEY_PLAT_NOMATCH`，且 `sslip.io` 域名在中国大陆网络被重置。需替换为高德 Web 服务 Key，
-> 并配置可访问的已备案正式域名后，才能发布稳定 GitHub APK Release。
+> 正式地址：`https://39.108.174.91/api/v1`。没有购买域名，由共享 Caddy 为静态公网 IP
+> 自动申请和续期 Let’s Encrypt 短期 IP 证书；旧的 `sslip.io` 地址已弃用。
+>
+> 真实能力：高德 Web 服务 POI/公交路线、Open-Meteo 天气和本地 BM25 已通过生产小流量验收。
+> 当前 LLM 端点从服务器访问超时，生产任务会显式标记 `degraded=true` 并回退到确定性规划器；
+> 其他地图、天气与知识库证据仍正常返回。
 
 Android 单端、无登录、匿名设备级长期记忆、受控 RAG 与可恢复规划流程的工程候选实现。
+
+开源仓库：[Zzhian000/travel-assistant-agent](https://github.com/Zzhian000/travel-assistant-agent)；
+签名 APK 见 [v1.0.0 Release](https://github.com/Zzhian000/travel-assistant-agent/releases/tag/v1.0.0)。
 
 ## 当前可运行能力
 
@@ -97,7 +103,7 @@ python scripts/benchmark.py
 - [开源许可证（MIT）](LICENSE)
 - [上线架构](docs/architecture/launch-v1.md)
 - [匿名长期记忆与 RAG](docs/architecture/memory-and-rag.md)
-- [RAGFlow 云端全国知识库运维](docs/RAGFLOW_CLOUD_OPERATIONS.md)
+- [RAGFlow 可选适配器运维（不属于 v1.0.0 发布依赖）](docs/RAGFLOW_CLOUD_OPERATIONS.md)
 - [生产部署、备份与回滚 Runbook](docs/DEPLOYMENT_RUNBOOK.md)
 - [全国旅游知识库说明](knowledge/national/README.md)
 - [OpenAPI v1](docs/contracts/api-v1.yaml)
@@ -105,13 +111,13 @@ python scripts/benchmark.py
 - [后端说明](backend/README.md)
 - [产品文档重构交付](../01-产品文档/重构交付_v1.0/README.md)
 - [可运行 Demo 验收报告](../02-交付材料/可运行Demo验收报告_2026-12-25.md)
-- [正式签名 APK v1.0.0（待正式域名/高德 Key 放行）](../03-发布包/旅游规划agent-v1.0.0.apk)
+- [正式签名 APK v1.0.0](../03-发布包/旅游规划agent-v1.0.0.apk)
 - [历史 Demo APK](../03-发布包/旅游规划agent-demo-v1.0.0.apk)
 
 ## 上线边界
 
 - v1.0.0 正式 RAG 固定使用本地 BM25，不调用 RAGFlow Cloud，也不进行本地 RAGFlow 部署。
-- 当前生产环境已完成 PostgreSQL、独立 Worker、备份恢复和回滚演练；稳定发布仍受高德 Web 服务 Key 与可访问正式域名两个外部条件约束。
+- 当前生产环境已完成 PostgreSQL、独立 Worker、公开 HTTPS、备份恢复和回滚演练；LLM 外部连通性是已知运行限制，发生时 UI/API 必须展示降级，不得伪装为模型规划成功。
 - 静态 RAG 不替代实时天气、票价、库存或临时闭园信息；无法核实的事实显示 `unverified` / `unavailable`。
 - 无登录意味着重装、换机或设备丢失后无法恢复同一匿名设备记忆；v1 不提供长期记忆导出。
 - 不包含登录/跨设备同步、预订支付、多人实时协同、A2A 或外部交易。

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 import threading
 import time
@@ -44,6 +45,12 @@ PROVIDER_WARNING = (
     "出行前必须通过官方或已配置的真实 provider 核验。"
 )
 
+
+def suppress_sensitive_http_client_logging() -> None:
+    """Prevent HTTP clients from logging request URLs that may contain API keys."""
+    for logger_name in ("httpx", "httpcore", "httpx2", "httpcore2"):
+        logging.getLogger(logger_name).setLevel(logging.WARNING)
+
 ROUTE_MODE_MAP = {
     "walking": "walking",
     "walk": "walking",
@@ -66,6 +73,33 @@ def requested_route_mode(brief: dict[str, Any]) -> str:
     if not raw_modes:
         raw_modes = ["walking"]
     return str(raw_modes[0]).strip().lower().replace("-", "_")
+
+
+def _parse_model_json_object(content: Any) -> dict[str, Any]:
+    if isinstance(content, list):
+        content = "".join(
+            str(part.get("text") or "")
+            for part in content
+            if isinstance(part, dict) and part.get("type") in {None, "text", "output_text"}
+        )
+    if not isinstance(content, str) or not content.strip():
+        raise ValueError("model_content_missing")
+    text = content.strip()
+    candidates = [text]
+    fenced = re.search(r"```(?:json)?\s*(\{.*?\})\s*```", text, flags=re.IGNORECASE | re.DOTALL)
+    if fenced:
+        candidates.insert(0, fenced.group(1))
+    first, last = text.find("{"), text.rfind("}")
+    if first >= 0 and last > first:
+        candidates.append(text[first : last + 1])
+    for candidate in candidates:
+        try:
+            parsed = json.loads(candidate)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(parsed, dict):
+            return parsed
+    raise ValueError("model_json_object_missing")
 
 
 def _match_city(destination: str) -> str | None:
@@ -1136,7 +1170,7 @@ class ProviderHub:
             if tokens > allocated_tokens:
                 raise RuntimeError("model_usage_exceeded_reservation")
             content = payload["choices"][0]["message"]["content"]
-            parsed = json.loads(content)
+            parsed = _parse_model_json_object(content)
             choices: list[dict[str, Any]] = []
             for day in parsed.get("days") or []:
                 ids = [

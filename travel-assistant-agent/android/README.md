@@ -1,6 +1,6 @@
 # 行野 · 旅行助手 Android
 
-> 状态（2026-12-25 更新）：**零 Key Android Demo 已完成，正式 Release 签名与生产 HTTPS 注入链路已配置**。Debug 单测、lint、Debug/Release 构建与正式签名校验均可由脚本重复执行；正式 APK 必须由项目负责人仓库外 Keystore 签名后发布到 GitHub Release。内部 Demo 签名包仍位于 [03-发布包](../../03-发布包/README.md)。
+> 状态（2026-12-25 更新）：**零 Key Android Demo 与正式 Release 候选均已完成，正式包默认直连 `https://39.108.174.91/api/v1`**。Debug 单测、lint、Release 构建、v2/v3 签名和模拟器默认直连均已验证；正式 APK 由项目负责人仓库外 Keystore 签名后通过 GitHub Release 发布。内部 Demo 签名包仍位于 [03-发布包](../../03-发布包/README.md)。
 > 负责范围：仅 `android/`；不改动 `backend/`、`migrations/`、`infra/`、`data/` 或既有产品文档。
 > 包名：`com.tripassistant.app`
 
@@ -176,7 +176,7 @@ cd D:\01_ai产品经理\00_作品集\旅游规划agent\travel-assistant-agent\an
 
 1. 后端按冻结契约部署并监听。
 2. Android 设置页切换到“后端模式”。
-3. Base URL 填 `https://<host>/api/v1`；模拟器默认填 `http://10.0.2.2:8000/api/v1`，只有采用 `adb reverse` 时才使用 `http://127.0.0.1:<设备端口>/api/v1`。
+3. Release Base URL 默认为 `https://39.108.174.91/api/v1`；Debug 默认填 `http://10.0.2.2:8000/api/v1`，只有采用 `adb reverse` 时才使用 `http://127.0.0.1:<设备端口>/api/v1`。
 4. 客户端依次执行 `/health` → `/auth/anonymous` → `/memories` → `/ready`；规划后按任务 `events_url` 消费 SSE。
 
 Android **不保存**模型、地图、天气、搜索、RAGFlow 或管理端密钥。
@@ -204,7 +204,8 @@ Android **不保存**模型、地图、天气、搜索、RAGFlow 或管理端密
 - 首版为单城市 **1–4 天** 行程；更长或跨境多城市路线不在当前发布范围。
 - RAG 静态资料不提供实时票价、天气、开放状态；这些信息必须由后端实时工具核实，否则标为待核实。
 - Memory 搜索不调用隐藏兼容端点：仅 `GET /memories` 后按已授权状态本地过滤；撤回授权后立即停止请求与召回。RAG 不可用时明确提示并回退到演示种子，不静默伪装在线成功。
-- GitHub Release 发布前仍需使用项目负责人正式签名、生产 HTTPS 域名与后端生产密钥；本项目不上架应用商店。
+- 当前无自有域名，生产使用静态公网 IP 的 Let’s Encrypt 短期证书；IP 变化或证书续期失败会导致客户端不可用，必须保留 TLS 监控。
+- 当前 LLM 外部端点从服务器访问超时，任务会显示降级并使用确定性规划；高德、Open-Meteo 与本地 BM25 仍会返回真实/受控证据。本项目不上架应用商店。
 
 ## 9. 测试覆盖
 

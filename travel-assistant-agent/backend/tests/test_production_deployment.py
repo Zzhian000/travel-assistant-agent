@@ -122,6 +122,8 @@ def test_caddy_overlay_reuses_existing_proxy_without_taking_public_ports():
     assert "caddy validate" in installer
     assert "caddy reload" in installer
     assert "restored" in installer
+    assert "default_sni" in installer
+    assert "profile shortlived" in installer
     restore = (DEPLOY / "restore_postgres.sh").read_text(encoding="utf-8")
     assert "from schema_migrations" in restore
     rollback = yaml.safe_load(ROLLBACK_OVERLAY.read_text(encoding="utf-8"))
