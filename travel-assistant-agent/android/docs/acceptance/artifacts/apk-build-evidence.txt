@@ -1,8 +1,0 @@
-﻿APK_PATH=D:\01_ai产品经理\00_作品集\旅游规划agent\travel-assistant-agent\android\app\build\outputs\apk\debug\app-debug.apk
-APK_SIZE=21769021
-APK_SHA256=12CF7888F7DBBDD31B70B288ADA61A9B84F5A9C6EA0AC9314A7E5001C112D058
-APK_LAST_WRITE=2026-12-25T07:56:42.5036135+08:00
-Signer #1 certificate DN: C=US, O=Android, CN=Android Debug
-Signer #1 certificate SHA-256 digest: 8e82a706c5b7fffe6d13075b2e67fd30110f7e59e1fc4cdf8c3687792a3bdacb
-Signer #1 certificate SHA-1 digest: 35159a318c22d4e401708e3daf3e5c1cd6d06b2d
-Signer #1 certificate MD5 digest: 7a243ffd641d1e7ca0b198f8f9cae2b3

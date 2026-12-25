@@ -9,13 +9,13 @@
 
 ## 产品文档与说明
 
-`00-rules/`、`01-产品文档/`、`02-交付材料/` 及仓库内原创 Markdown 说明采用
+`01-产品文档/` 及仓库内原创 Markdown 说明采用
 **CC BY 4.0**。引用到的第三方名称、事实和材料仍归原权利人。
 
 ## 全国旅游知识库
 
-`travel-assistant-agent/knowledge/national/documents.approved.jsonl`、`manifest.json`、
-`source-registry.json` 与 `quality-report.md` 是为旅行规划整理的受控快照：
+`travel-assistant-agent/knowledge/national/documents.approved.jsonl`、`manifest.json` 与
+`source-registry.json` 是为旅行规划整理的受控快照：
 
 - 文化和旅游部、国家文物局及国家公园公告属于**官方公开信息**；本项目只保留规划所需的
   事实字段、短摘要和官方回链，不主张对官方原文取得新的独占权利，也不把官方公开信息

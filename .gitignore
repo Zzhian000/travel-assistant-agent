@@ -3,6 +3,12 @@
 .agents/
 skills-lock.json
 
+# Local product workspace and internal delivery material
+/00-rules/
+/02-交付材料/
+/03-发布包/
+/AGENTS.md
+
 # Secrets
 .env
 .env.*
@@ -26,7 +32,6 @@ local.properties
 **/build/
 *.aab
 *.apk
-!03-发布包/*.apk
 
 # Runtime data and logs
 travel-assistant-agent/backend/data/*.db

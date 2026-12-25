@@ -118,12 +118,15 @@ def test_caddy_overlay_reuses_existing_proxy_without_taking_public_ports():
     shared = compose["networks"]["shared_caddy"]
     assert shared["external"] is True
     assert "CADDY_NETWORK" in shared["name"]
+    assert "career-evidence" not in shared["name"]
     installer = (DEPLOY / "install_caddy_site.sh").read_text(encoding="utf-8")
     assert "caddy validate" in installer
     assert "caddy reload" in installer
     assert "restored" in installer
     assert "default_sni" in installer
     assert "profile shortlived" in installer
+    assert "AI-Portfolio" not in installer
+    assert "career-evidence" not in installer
     restore = (DEPLOY / "restore_postgres.sh").read_text(encoding="utf-8")
     assert "from schema_migrations" in restore
     rollback = yaml.safe_load(ROLLBACK_OVERLAY.read_text(encoding="utf-8"))

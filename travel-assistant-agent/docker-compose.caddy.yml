@@ -29,4 +29,4 @@ services:
 networks:
   shared_caddy:
     external: true
-    name: ${CADDY_NETWORK:-career-evidence-agent-prod_default}
+    name: ${CADDY_NETWORK:?CADDY_NETWORK is required}

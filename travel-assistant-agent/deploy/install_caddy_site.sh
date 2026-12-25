@@ -2,8 +2,8 @@
 
 set -Eeuo pipefail
 
-CADDYFILE="/opt/AI-Portfolio/infra/Caddyfile"
-CADDY_CONTAINER="career-evidence-agent-prod-caddy-1"
+CADDYFILE=""
+CADDY_CONTAINER=""
 DOMAIN=""
 UPSTREAM="travel-agent-api:8000"
 
@@ -26,13 +26,15 @@ while [[ $# -gt 0 ]]; do
       shift 2
       ;;
     *)
-      echo "Usage: $0 --domain DOMAIN [--caddyfile PATH] [--container NAME] [--upstream HOST:PORT]" >&2
+      echo "Usage: $0 --domain DOMAIN --caddyfile PATH --container NAME [--upstream HOST:PORT]" >&2
       exit 2
       ;;
   esac
 done
 
 [[ "${DOMAIN}" =~ ^[a-z0-9.-]+$ ]] || { echo "ERROR: valid --domain is required" >&2; exit 2; }
+[[ -n "${CADDYFILE}" ]] || { echo "ERROR: --caddyfile is required" >&2; exit 2; }
+[[ -n "${CADDY_CONTAINER}" ]] || { echo "ERROR: --container is required" >&2; exit 2; }
 [[ "${UPSTREAM}" =~ ^[A-Za-z0-9_.-]+:[0-9]+$ ]] || { echo "ERROR: invalid --upstream" >&2; exit 2; }
 [[ -f "${CADDYFILE}" ]] || { echo "ERROR: Caddyfile not found: ${CADDYFILE}" >&2; exit 2; }
 docker inspect "${CADDY_CONTAINER}" >/dev/null 2>&1 || {

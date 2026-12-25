@@ -1,64 +1,77 @@
-# 旅游规划agent
+# 旅行规划agent
 
-本仓库统一管理“旅游规划agent”的产品文档、Android/FastAPI/LangGraph 源码、验收证据与可安装 APK。
+面向缺少旅行经验、预算有限、经常利用小长假结伴出游的大学生，提供从需求收集、景点检索、路线安排、预算估算到临时改行程的一站式旅行规划体验。
 
-## 当前状态
+Android 应用名为 **行野**。项目包含 Android 客户端、FastAPI/LangGraph 后端、全国旅游知识库与本地部署配置。
 
-- **Demo 已完成**：Android 本地演示、后端、长期记忆、提案确认/版本恢复与模拟器验收均已通过。
-- **当前验证**：后端 166 项全量测试、Ruff、OpenAPI 校验通过；Android 50 项单测、lint 与正式 Release 构建通过。
-- **全国知识库已批准**：1,304 份文档、1,308 个 chunks；34 个省级行政区建档，32 个有本次重点资源条目；正式方案采用本地 BM25-style，不调用或部署 RAGFlow。
-- **生产环境已部署并完成运维演练**：阿里云深圳 ECS 运行 PostgreSQL、独立 API/Worker、共享 Caddy HTTPS；正式地址为 `https://39.108.174.91/api/v1`，使用 Let’s Encrypt 短期 IP 证书并由 Caddy 自动续期，无需购买域名；加密备份、隔离恢复、监控与镜像回滚均已实测。
-- **真实能力验收**：高德 Web 服务 POI/路线、Open-Meteo 天气和本地 BM25 已通过小流量 Live 验收；LLM 当前仍受外部账户额度或服务器连通性影响，失败时会显式标记 `degraded=true` 并回退到确定性规划器。
-- **正式签名 APK 已产出**：[travel-assistant-agent-v1.0.0.apk](03-发布包/travel-assistant-agent-v1.0.0.apk)，RSA-4096，APK Signature Scheme v2/v3 已验证，默认直连上述生产地址。
-- **开源仓库**：[Zzhian000/travel-assistant-agent](https://github.com/Zzhian000/travel-assistant-agent)；
-  [v1.0.0 Release](https://github.com/Zzhian000/travel-assistant-agent/releases/tag/v1.0.0)
-  用于分发 APK，不上架应用商店。
+## 下载安装
 
-## 目录结构
+[下载 Android APK](https://github.com/Zzhian000/travel-assistant-agent/releases/download/v1.0.0/travel-assistant-agent-v1.0.0.apk) · [查看 Release 与校验值](https://github.com/Zzhian000/travel-assistant-agent/releases/tag/v1.0.0)
+
+- 支持 Android 8.0 及以上。
+- 下载 APK 后，在手机上允许浏览器或文件管理器“安装未知应用”即可安装。
+- **不需要连接电脑，也不需要 PowerShell、ADB 或配置 API Key。**
+- 首次启动时选择“仅本次会话”或“开启长期记忆”后即可使用。
+
+### 两种使用方式
+
+1. **本地演示模式（首次启动默认）**
+   安装后直接可用，不依赖后端或网络，可体验行程、预算、证据、版本调整和长期记忆。
+
+2. **在线后端模式**
+   进入“设置 → 后端模式”并点击切换即可。正式 APK 已内置线上服务地址，不需要填写网址；需要手机能够访问互联网。
+
+## 主要功能
+
+- 输入目的地、日期、人数、预算、偏好、必去和避开的地点。
+- 使用 Plan-and-Execute 生成每日行程，并在天气或用户偏好变化时局部调整。
+- 展示景点距离、交通、天气、预算和知识库证据。
+- 调整行程前展示 Diff，用户确认后才生成新版本，可拒绝、恢复或回退版本。
+- 长期记忆默认关闭，经用户明确授权后才保存，可查看、编辑、删除和清空。
+- 本地 BM25 全国旅游知识库覆盖重点景区、度假区、街区、博物馆、世界遗产和国家公园。
+
+## 工作流程
 
 ```text
-旅游规划agent/
-├─ 00-rules/                  协作规则、目录与状态门槛
-├─ 01-产品文档/               8个阶段文档 + 重构交付_v1.0
-├─ 02-交付材料/               交接快照、技术架构图、验收报告
-├─ 03-发布包/                 签名APK、SHA256、安装与使用说明
-├─ travel-assistant-agent/    可构建源码：Android + FastAPI/LangGraph
-├─ .work/                     本地缓存与验证证据，已忽略，不进入开源仓库
-├─ AGENTS.md                  AI 协作规则入口
-└─ .gitignore                 密钥、构建缓存、数据库与本地材料忽略规则
+用户输入
+  ↓
+组装预算、日期、人数、偏好与已授权记忆
+  ↓
+LangGraph Agent
+  ├─ 高德 POI / 路线
+  ├─ Open-Meteo 天气
+  ├─ 本地 BM25 全国知识库
+  ├─ 预算计算
+  └─ OpenAI-compatible LLM（不可用时显式降级）
+  ↓
+路线、预算、证据与约束校验
+  ↓
+输出可调整、可恢复的版本化行程
 ```
-
-## 常用入口
-
-| 要做的事 | 入口 |
-| --- | --- |
-| 查看规则和工作流 | [AGENTS.md](AGENTS.md)、[00-rules/](00-rules/README.md) |
-| 按阶段查看产品文档 | [01-产品文档/README.md](01-产品文档/README.md) |
-| 查看技术架构图 | [旅游规划agent_技术架构图.pdf](02-交付材料/旅游规划agent_技术架构图.pdf) |
-| 查看最终验收证据 | [可运行Demo验收报告](02-交付材料/可运行Demo验收报告_2026-12-25.md) |
-| 安装正式 APK | [03-发布包/README.md](03-发布包/README.md)、[正式版安装与使用说明](03-发布包/正式版安装与使用说明.md) |
-| 查看工程说明 | [travel-assistant-agent/README.md](travel-assistant-agent/README.md) |
-| 查看 API Key 与运行配置 | [API Key 与运行配置](travel-assistant-agent/docs/API_KEYS_AND_CONFIGURATION.md) |
-| 查看部署、备份与回滚 | [生产部署 Runbook](travel-assistant-agent/docs/DEPLOYMENT_RUNBOOK.md) |
-| 查看数据许可范围 | [DATA_LICENSES.md](DATA_LICENSES.md) |
-| 查看历史停机交接 | [交接文档_2026-12-25.md](02-交付材料/交接文档_2026-12-25.md) |
-
-## 快速体验
-
-正式 APK 面向在线服务；历史 [Demo APK](03-发布包/旅游规划agent-demo-v1.0.0.apk) 仍可用于离线演示。正式包与 Demo 包签名不同，已安装 Demo 的设备须先卸载。
-
-需要运行后端 Demo 时：
-
-```powershell
-cd travel-assistant-agent/backend
-python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
-```
-
-后端默认 `APP_MODE=demo`；真实供应商配置见 [API Key 与运行配置](travel-assistant-agent/docs/API_KEYS_AND_CONFIGURATION.md)，密钥不得进入 APK、文档或 Git。
 
 ## 产品边界
 
-- 仅 Android 单端，无登录、无跨设备同步。
-- 不下单、不支付、不预订，不承诺票价、天气、开放状态或交通耗时绝对准确。
-- 长期记忆默认关闭，必须在明确授权后保存，可查看、编辑、删除、清空。
-- Demo 中的路线、价格、开放与 RAG 种子均明确标记为演示/待核实事实。
+- 不提供下单、支付、购票或酒店预订。
+- 天气、开放时间、票价和交通耗时以实际来源及官方信息为准，不承诺永久准确。
+- 在线模型服务暂时不可用时，会显示降级状态并使用确定性规划器；不会把回退结果伪装成模型输出。
+- 不要求登录；匿名设备数据不会跨设备同步，卸载或清除数据后无法恢复。
+
+## 开发者入口
+
+源码入口：[travel-assistant-agent/](travel-assistant-agent/README.md)
+
+| 内容 | 位置 |
+| --- | --- |
+| 产品文档（1–8 阶段） | [01-产品文档/](01-产品文档/README.md) |
+| Android 客户端 | [travel-assistant-agent/android/](travel-assistant-agent/android/README.md) |
+| FastAPI / LangGraph 后端 | [travel-assistant-agent/backend/](travel-assistant-agent/backend/README.md) |
+| 全国旅游知识库 | [travel-assistant-agent/knowledge/national/](travel-assistant-agent/knowledge/national/README.md) |
+| API Key 与运行配置 | [API_KEYS_AND_CONFIGURATION.md](travel-assistant-agent/docs/API_KEYS_AND_CONFIGURATION.md) |
+| 部署、备份与回滚 | [DEPLOYMENT_RUNBOOK.md](travel-assistant-agent/docs/DEPLOYMENT_RUNBOOK.md) |
+| API 合同 | [api-v1.yaml](travel-assistant-agent/docs/contracts/api-v1.yaml) |
+| 隐私说明 | [PRIVACY.md](travel-assistant-agent/docs/PRIVACY.md) |
+
+## 开源许可
+
+项目原创源码采用 MIT License，原创产品文档采用 CC BY 4.0。第三方依赖、公开名录、UNESCO 数据与知识库许可边界见
+[DATA_LICENSES.md](DATA_LICENSES.md)。安全问题请阅读 [SECURITY.md](SECURITY.md)。

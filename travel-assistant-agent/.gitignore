@@ -19,6 +19,17 @@ deploy/letsencrypt/
 deploy/certbot-webroot/
 deploy/backups/
 
+# Internal review, delivery and maintainer material
+LICENSE
+android/docs/acceptance/
+android/docs/RELEASE_SIGNING.md
+backend/reports/
+docs/qa/
+docs/RAGFLOW_CLOUD_OPERATIONS.md
+knowledge/national/review-index.csv
+knowledge/national/quality-report.json
+knowledge/national/quality-report.md
+
 # Build and tool caches
 .gradle/
 **/build/

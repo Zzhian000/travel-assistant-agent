@@ -1,6 +1,6 @@
-# 旅游助手 Agent API Key 与运行配置
+# 旅行规划agent API Key 与运行配置
 
-> 版本：v1.0｜日期：2026-12-25  
+> 版本：v1.1｜日期：2026-12-25
 > 适用：`travel-assistant-agent/backend` 与 Android 客户端。  
 > 原则：供应商密钥只配置在服务端；Android APK 不内置模型、地图、RAGFlow 或管理端密钥。
 
@@ -9,12 +9,12 @@
 ### 1.1 Demo 模式：零 Key，立即启动
 
 ```powershell
-Set-Location "D:\01_ai产品经理\00_作品集\旅游规划agent\travel-assistant-agent"
+Set-Location "<本地仓库>\travel-assistant-agent"
 Copy-Item .env.example .env
 Set-Location .\backend
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
-pip install -r requirements.txt
+pip install -r requirements.lock
 python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
@@ -98,8 +98,7 @@ RAGFLOW_ASSISTANT_ID=
 - 全国快照导入命令为 `python scripts/import_local_kb.py`，获批文档 1,304 条、约 1,308
   个 chunks；重复执行按 checksum 幂等跳过；
 - `RAGFLOW_*` 在正式环境保持空白，避免误调用付费套餐；
-- 若未来重新选择 RAGFlow，可参考 [RAGFlow 云端知识库运维](RAGFLOW_CLOUD_OPERATIONS.md)，
-  但它不属于 v1.0.0 上线依赖；
+- 代码保留了 RAGFlow 可选适配器，但它不属于 v1.0.0 上线依赖，正式环境不需要配置或部署；
 - 入库/下线属于受控管理动作，使用单独的 `RAG_ADMIN_TOKEN`，Android 匿名 token 无权调用：
   - `POST /api/v1/rag/ingest`
   - `GET /api/v1/rag/ingestions/{ingestion_id}`

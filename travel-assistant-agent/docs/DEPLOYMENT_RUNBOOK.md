@@ -1,6 +1,6 @@
-# 旅游规划 agent 生产部署、备份与回滚 Runbook
+# 旅行规划agent 生产部署、备份与回滚 Runbook
 
-适用范围：Ubuntu 24.04、Docker Engine + Compose v2、至少 2 vCPU / 2 GiB / 40 GiB 的阿里云 ECS。
+适用范围：Ubuntu 24.04、Docker Engine + Compose v2、至少 2 vCPU / 2 GiB / 40 GiB 的云服务器。
 部署目录固定为 `/opt/travel-assistant-agent`，公网只开放 SSH、80 和 443；PostgreSQL、API、
 Worker、8000/8001 均不对公网暴露。本文不适用于应用商店上架，只覆盖服务器与 GitHub APK 发布。
 
@@ -16,21 +16,20 @@ Worker、8000/8001 均不对公网暴露。本文不适用于应用商店上架�
 2GB 机器采用当前生产 compose 的内存预算：API 640MB、Worker 384MB、PostgreSQL 384MB、
 Nginx 64MB，并为操作系统与 Docker 留出余量。若用户量或日志增长，优先升级到 2 vCPU / 4 GiB。
 
-### 1.1 当前阿里云服务器共存拓扑
+### 1.1 共享 Caddy 共存模式（可选）
 
-2026-12-25 部署的服务器已有 `/opt/AI-Portfolio` 使用 Caddy 占用 80/443，因此生产使用：
+如果服务器上已有其他站点使用 Caddy 占用 80/443，可复用现有 Caddy：
 
-- 正式地址：`https://39.108.174.91`（无自有域名；Caddy v2.11.9 通过 Let’s Encrypt
-  `shortlived` profile 为公网 IP 签发约 7 天有效的证书并自动续期）
+- 正式地址：`https://<域名或公网IP>`
 - 项目目录：`/opt/travel-assistant-agent`
-- 共享网络：`career-evidence-agent-prod_default`
+- 共享网络：`<现有 Caddy Docker 网络>`
 - Caddy 上游：`travel-agent-api:8000`
 - 生产组合：`docker-compose.prod.yml:docker-compose.caddy.yml`
 
 该模式不启动本项目自带的 Nginx/Certbot 服务，不占用新的宿主端口；TLS 证书由现有 Caddy
-自动签发和续期。当前 Caddy 全局配置 `default_sni 39.108.174.91`，IP 站点显式使用
-`issuer acme { profile shortlived }`。API、Worker、PostgreSQL 仍保持隔离，只有 API
-额外接入共享反向代理网络。
+自动签发和续期。使用公网 IP 发布时，需要在 Caddy 全局配置
+`default_sni <公网IP>`，并为站点启用 `issuer acme { profile shortlived }`。
+API、Worker、PostgreSQL 仍保持隔离，只有 API 额外接入共享反向代理网络。
 
 ## 2. 准备生产环境文件
 
@@ -43,11 +42,11 @@ chmod 600 .env.production
 至少填写：
 
 ```dotenv
-DOMAIN=39.108.174.91
+DOMAIN=<服务器域名或公网IP>
 LETSENCRYPT_EMAIL=<证书通知邮箱>
 PROXY_MODE=caddy
 TRAVEL_COMPOSE_FILE=docker-compose.prod.yml:docker-compose.caddy.yml
-CADDY_NETWORK=career-evidence-agent-prod_default
+CADDY_NETWORK=<已有 Caddy Docker 网络>
 POSTGRES_USER=travel_agent
 POSTGRES_PASSWORD=<高熵且 URL-safe 的数据库密码>
 POSTGRES_DB=travel_assistant
@@ -89,7 +88,7 @@ deploy/bootstrap_tls.sh --env-file .env.production
 docker compose --env-file .env.production -f docker-compose.prod.yml up -d --build
 ```
 
-### 3.2 现有 Caddy 共存模式（当前服务器）
+### 3.2 现有 Caddy 共存模式
 
 生产环境文件使用 `PROXY_MODE=caddy` 与
 `TRAVEL_COMPOSE_FILE=docker-compose.prod.yml:docker-compose.caddy.yml`。先启动数据库、API、Worker：
@@ -107,19 +106,19 @@ docker compose \
 
 ```bash
 deploy/install_caddy_site.sh \
-  --caddyfile /opt/AI-Portfolio/infra/Caddyfile \
-  --container career-evidence-agent-prod-caddy-1 \
-  --domain 39.108.174.91 \
+  --caddyfile <现有Caddyfile路径> \
+  --container <现有Caddy容器名> \
+  --domain <域名或公网IP> \
   --upstream travel-agent-api:8000
 ```
 
 安装脚本会先备份现有 Caddyfile、调用 `caddy validate`，失败时自动恢复；成功后才重载 Caddy。
 `deploy/renew_tls.sh` 在 `PROXY_MODE=caddy` 下是明确的 no-op，因为现有 Caddy 负责续期。
 `install_caddy_site.sh` 识别 IPv4 后会生成显式 `https://` 站点和 `shortlived` profile；
-现有 Caddyfile 必须先在全局选项块配置 `default_sni 39.108.174.91` 以处理无 SNI 客户端。
+现有 Caddyfile 使用 IP 证书时，必须先在全局选项块配置 `default_sni <公网IP>` 以处理无 SNI 客户端。
 公网 IP 必须保持静态，`TLS_WARNING_DAYS=3` 用于提前发现续期失败。
 
-Nginx 挂载 `/etc/letsencrypt` 只读，并只把 80/443 映射到宿主机。API 容器启动时会执行
+独立 Nginx 模式挂载 `/etc/letsencrypt` 只读，并只把 80/443 映射到宿主机。API 容器启动时会执行
 数据库迁移，Worker 在 PostgreSQL 与 API 健康后启动。
 
 检查：
