@@ -1,0 +1,11 @@
+[Unit]
+Description=Daily encrypted backup for travel-assistant-agent
+
+[Timer]
+OnCalendar=*-*-* 02:30:00
+RandomizedDelaySec=15m
+Persistent=true
+Unit=travel-agent-backup.service
+
+[Install]
+WantedBy=timers.target

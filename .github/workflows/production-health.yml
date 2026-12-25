@@ -1,0 +1,38 @@
+name: Production health
+
+on:
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Probe health and readiness
+        shell: bash
+        run: |
+          set -euo pipefail
+          base="https://trip.39-108-174-91.sslip.io"
+          curl --fail --silent --show-error --max-time 15 "$base/api/v1/health" -o health.json
+          curl --fail --silent --show-error --max-time 20 "$base/api/v1/ready" -o ready.json
+          python - <<'PY'
+          import json
+          health = json.load(open("health.json", encoding="utf-8"))
+          ready = json.load(open("ready.json", encoding="utf-8"))
+          caps = ready.get("capabilities") or {}
+          checks = ready.get("checks") or {}
+          assert health.get("status") == "ok", "health is not ok"
+          assert ready.get("status") == "ready", "readiness is not ready"
+          assert ready.get("degraded") is False, "production is degraded"
+          assert caps.get("rag_ready") is True, "local BM25 is not ready"
+          assert int(caps.get("local_documents") or 0) >= 1304, "local KB is incomplete"
+          assert (checks.get("llm") or {}).get("status") == "ok", "LLM is not configured"
+          assert (checks.get("maps") or {}).get("status") == "ok", "maps is not configured"
+          assert (checks.get("weather") or {}).get("status") == "ok", "weather is not configured"
+          print("production health probe passed")
+          PY

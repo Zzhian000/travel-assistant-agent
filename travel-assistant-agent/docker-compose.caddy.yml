@@ -1,0 +1,32 @@
+# Overlay for a host where an existing Caddy container already owns :80/:443.
+# Use together with docker-compose.prod.yml and set:
+#   PROXY_MODE=caddy
+#   TRAVEL_COMPOSE_FILE=docker-compose.prod.yml:docker-compose.caddy.yml
+services:
+  api:
+    networks:
+      default: {}
+      shared_caddy:
+        aliases:
+          - travel-agent-api
+
+  worker:
+    networks:
+      default: {}
+
+  postgres:
+    networks:
+      default:
+        aliases:
+          - travel-agent-postgres
+
+  nginx:
+    profiles: ["standalone"]
+
+  certbot:
+    profiles: ["standalone-tools"]
+
+networks:
+  shared_caddy:
+    external: true
+    name: ${CADDY_NETWORK:-career-evidence-agent-prod_default}

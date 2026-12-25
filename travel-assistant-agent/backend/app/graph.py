@@ -1,0 +1,1807 @@
+from __future__ import annotations
+
+import copy
+import queue
+import re
+import threading
+from concurrent.futures import FIRST_COMPLETED, wait
+from datetime import datetime, timedelta
+from typing import Any, TypedDict
+
+from langgraph.graph import END, START, StateGraph
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from .budget import TaskBudget, calculate_budget
+from .config import Settings
+from .database import begin_write_transaction, database_write_lock, utcnow
+from .events import append_event
+from .memory_service import (
+    create_memory_in_session,
+    retrieve_context_memories,
+)
+from .orm import EvidenceItem, Memory, TaskRow
+from .providers import ProviderHub, requested_route_mode
+from .schemas import MemoryCreate
+from .security import new_id
+from .validation import (
+    _item_matches_lock,
+    _lock_role,
+    _locked_name,
+    add_missing_must_visit,
+    daily_window,
+    hhmm_from_minutes,
+    missing_questions,
+    normalize_brief,
+    repair_plan,
+    trip_dates,
+    validate_budget_gate,
+    validate_plan,
+)
+
+
+class TaskCancelled(Exception):
+    pass
+
+
+class LeaseLost(Exception):
+    pass
+
+
+class TaskTimedOut(Exception):
+    pass
+
+
+class TripGraphState(TypedDict, total=False):
+    task_id: str
+    trip_id: str
+    brief: dict[str, Any]
+    raw_brief: dict[str, Any]
+    answers: dict[str, Any]
+    missing_questions: list[dict[str, Any]]
+    needs_clarification: bool
+    memory_context: list[dict[str, Any]]
+    evidence: list[dict[str, Any]]
+    evidence_ids: list[str]
+    candidates: list[dict[str, Any]]
+    warnings: list[str]
+    provider_info: dict[str, Any]
+    plan: dict[str, Any]
+    plan_draft: dict[str, Any]
+    validation_report: dict[str, Any]
+    validation_history: list[dict[str, Any]]
+    repair_count: int
+    repair_actions: list[str]
+    budget_gate: dict[str, Any]
+    terminal_status: str
+    error_code: str | None
+    error_message: str | None
+    llm_result: dict[str, Any]
+    metrics: dict[str, Any]
+
+
+class EditGraphState(TypedDict, total=False):
+    task_id: str
+    trip_id: str
+    proposal_id: str
+    base_version: int
+    base_plan: dict[str, Any]
+    brief: dict[str, Any]
+    instruction: str
+    ops: list[dict[str, Any]]
+    normalized_ops: list[dict[str, Any]]
+    memory_context: list[dict[str, Any]]
+    evidence: list[dict[str, Any]]
+    candidates: list[dict[str, Any]]
+    candidate_plan: dict[str, Any]
+    diff: list[dict[str, Any]]
+    validation_report: dict[str, Any]
+    validation_history: list[dict[str, Any]]
+    repair_count: int
+    repair_actions: list[str]
+    budget_gate: dict[str, Any]
+    terminal_status: str
+    error_code: str | None
+    error_message: str | None
+    warnings: list[str]
+    provider_info: dict[str, Any]
+    metrics: dict[str, Any]
+
+
+PROGRESS = {
+    "intake": 0.08,
+    "clarify": 0.1,
+    "context_build": 0.16,
+    "research": 0.36,
+    "planner": 0.54,
+    "edit_intake": 0.1,
+    "edit_apply": 0.5,
+    "validate": 0.68,
+    "repair": 0.76,
+    "budget": 0.88,
+    "finalize": 0.96,
+}
+
+
+class GraphRuntime:
+    def __init__(
+        self,
+        settings: Settings,
+        session: Session,
+        task: TaskRow,
+        worker_id: str,
+    ) -> None:
+        self.settings = settings
+        self.session = session
+        self.task = task
+        self.worker_id = worker_id
+        self.claimed_attempt = task.attempt
+        self.started_at = utcnow()
+        self.node_latencies: list[dict[str, Any]] = []
+        self.write_lock = database_write_lock(session.get_bind())
+        self.budget = TaskBudget(
+            settings,
+            initial=dict(task.metrics_json or {}),
+            persist_callback=self._persist_budget_snapshot,
+        )
+        self.provider_hub = ProviderHub(
+            settings,
+            session,
+            device_id=task.device_id,
+            session_id=task.session_id,
+            trip_id=task.trip_id,
+            task_id=task.task_id,
+            budget=self.budget,
+        )
+
+    def _validate_lease(self, fresh: TaskRow | None, now: datetime) -> None:
+        if (
+            fresh is None
+            or fresh.lease_owner != self.worker_id
+            or fresh.attempt != self.claimed_attempt
+        ):
+            raise LeaseLost("Task lease is owned by another worker or attempt.")
+        if fresh.status in {"succeeded", "failed", "cancelled", "expired"}:
+            raise LeaseLost("Task became terminal while worker was running.")
+        if fresh.lease_expires_at is None or fresh.lease_expires_at <= now:
+            raise LeaseLost("Task lease expired before the next safe boundary.")
+        attempt_started = fresh.attempt_started_at or fresh.started_at or fresh.created_at
+        if (now - attempt_started).total_seconds() > self.settings.worker_task_timeout_seconds:
+            raise TaskTimedOut("Task exceeded worker_task_timeout_seconds.")
+        if fresh.cancellation_requested:
+            raise TaskCancelled()
+
+    def check_cancelled(self) -> None:
+        fresh = self.session.scalar(
+            select(TaskRow)
+            .where(TaskRow.task_id == self.task.task_id)
+            .execution_options(populate_existing=True)
+        )
+        now = utcnow()
+        self._validate_lease(fresh, now)
+        assert fresh is not None
+        # Keep long-running graph nodes inside a renewable lease.
+        fresh.lease_expires_at = now + timedelta(seconds=self.settings.worker_lease_seconds)
+        fresh.updated_at = now
+        self.session.commit()
+        self.task = fresh
+
+    def _persist_budget_snapshot(self, snapshot: dict[str, Any]) -> None:
+        """Persist reservations through a short independent fenced Session."""
+
+        with self.write_lock:
+            independent = Session(bind=self.session.get_bind(), expire_on_commit=False)
+            try:
+                begin_write_transaction(independent, self.session.get_bind())
+                fresh = independent.scalar(
+                    select(TaskRow).where(TaskRow.task_id == self.task.task_id).with_for_update()
+                )
+                now = utcnow()
+                self._validate_lease(fresh, now)
+                assert fresh is not None
+                fresh.metrics_json = {**(fresh.metrics_json or {}), **snapshot}
+                fresh.lease_expires_at = now + timedelta(seconds=self.settings.worker_lease_seconds)
+                fresh.updated_at = now
+                independent.commit()
+            except Exception:
+                independent.rollback()
+                raise
+            finally:
+                independent.close()
+
+    def _emit(self, event: str, node: str, payload: dict[str, Any] | None = None) -> None:
+        fresh = self.session.scalar(
+            select(TaskRow)
+            .where(TaskRow.task_id == self.task.task_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        if (
+            fresh is None
+            or fresh.lease_owner != self.worker_id
+            or fresh.attempt != self.claimed_attempt
+            or fresh.status != "running"
+        ):
+            raise LeaseLost("Refusing to emit an event after losing the task lease.")
+        now = utcnow()
+        if fresh.lease_expires_at is None or fresh.lease_expires_at <= now:
+            raise LeaseLost("Refusing to emit an event with an expired lease.")
+        append_event(self.session, fresh, event=event, node=node, payload=payload or {})
+        fresh.metrics_json = self.finish_metrics()
+        self.session.commit()
+        self.task = fresh
+
+    def start_node(self, node: str, title: str) -> datetime:
+        self.check_cancelled()
+        from .contract_mapping import contract_stage
+
+        stage = contract_stage(node) or node
+        fresh = self.session.get(TaskRow, self.task.task_id)
+        fresh.current_node = stage
+        fresh.progress = PROGRESS.get(node, fresh.progress)
+        fresh.updated_at = utcnow()
+        self.session.commit()
+        self._emit("node.started", stage, {"title": title, "progress": fresh.progress})
+        return utcnow()
+
+    def finish_node(
+        self, node: str, started: datetime, summary: dict[str, Any] | None = None
+    ) -> None:
+        from .contract_mapping import contract_stage
+
+        stage = contract_stage(node) or node
+        latency_ms = round((utcnow() - started).total_seconds() * 1000, 2)
+        self.node_latencies.append({"node": stage, "latency_ms": latency_ms})
+        self._emit(
+            "node.finished",
+            stage,
+            {"summary": summary or {}, "latency_ms": latency_ms},
+        )
+
+    def sync_working_memory(self, state: dict[str, Any], node: str) -> None:
+        self.check_cancelled()
+        key = f"task:{self.task.task_id}:state"
+        now = utcnow()
+        existing = self.session.scalar(
+            select(Memory).where(
+                Memory.device_id == self.task.device_id,
+                Memory.kind == "working",
+                Memory.key == key,
+            )
+        )
+        summary = {
+            "task_id": self.task.task_id,
+            "trip_id": self.task.trip_id,
+            "node": node,
+            "repair_count": state.get("repair_count", 0),
+            "evidence_count": len(state.get("evidence") or []),
+            "has_plan": bool(state.get("plan") or state.get("candidate_plan")),
+            "terminal_status": state.get("terminal_status"),
+        }
+        content = f"工作记忆：任务 {self.task.task_id} 当前处于 {node} 节点。"
+        if existing:
+            existing.content = content
+            existing.structured_json = summary
+            existing.source = "agent_working_state"
+            existing.source_ref = f"task:{self.task.task_id}:{node}"
+            existing.updated_at = now
+            existing.last_used_at = now
+            from .memory_service import _upsert_vector
+
+            _upsert_vector(self.session, existing, now)
+        else:
+            create_memory_in_session(
+                self.session,
+                device_id=self.task.device_id,
+                session_id=self.task.session_id,
+                payload=MemoryCreate(
+                    kind="working",
+                    key=key,
+                    content=content,
+                    structured=summary,
+                    source="agent_working_state",
+                    source_ref=f"task:{self.task.task_id}:{node}",
+                    confidence=1.0,
+                    consent=True,
+                    status="active",
+                    trip_id=self.task.trip_id,
+                ),
+                memory_enabled=True,
+                max_rows=self.settings.max_memory_rows,
+            )
+        self.session.flush()
+
+    def finish_metrics(self) -> dict[str, Any]:
+        elapsed = round((utcnow() - self.started_at).total_seconds() * 1000, 2)
+        budget_metrics = self.budget.snapshot()
+        return {
+            **budget_metrics,
+            "total_latency_ms": elapsed,
+            "node_latencies": self.node_latencies,
+            "attempt": self.task.attempt,
+            "cache_hit_rate": round(
+                budget_metrics["tool_cache_hits"]
+                / max(
+                    budget_metrics["tool_cache_hits"] + budget_metrics["tool_cache_misses"],
+                    1,
+                ),
+                4,
+            ),
+            "budget": {
+                "max_tool_calls": self.settings.max_tool_calls,
+                "max_model_calls": self.settings.llm_max_calls_per_task,
+                "max_total_tokens": self.settings.llm_max_total_tokens_per_task,
+                "tool_timeout_seconds": self.settings.tool_timeout_seconds,
+                "model_timeout_seconds": self.settings.llm_timeout_seconds,
+                "task_timeout_seconds": self.settings.worker_task_timeout_seconds,
+            },
+        }
+
+
+def _evidence_rows(session: Session, evidence_ids: list[str]) -> list[dict[str, Any]]:
+    if not evidence_ids:
+        return []
+    rows = list(
+        session.scalars(
+            select(EvidenceItem)
+            .where(EvidenceItem.evidence_id.in_(evidence_ids))
+            .order_by(EvidenceItem.created_at, EvidenceItem.evidence_id)
+        ).all()
+    )
+    return [ProviderHub.evidence_to_dict(row) for row in rows]
+
+
+def _select_candidates_for_day(
+    state: TripGraphState, runtime: GraphRuntime
+) -> tuple[list[list[dict[str, Any]]], dict[str, Any]]:
+    brief = state["brief"]
+    candidates = list(state.get("candidates") or [])
+    dates = list(brief.get("dates") or trip_dates(brief))
+    by_id = {candidate["evidence_id"]: candidate for candidate in candidates}
+    hub = runtime.provider_hub
+    llm = hub.maybe_plan_with_llm(brief=brief, candidates=candidates, dates=dates)
+    llm_info = {
+        "provider": llm.provider,
+        "status": llm.status,
+        "calls": llm.calls,
+        "tokens": llm.tokens,
+        "latency_ms": round(llm.latency_ms, 2),
+        "error": llm.warning,
+    }
+    if llm.warning:
+        hub.metrics["warnings"].append(llm.warning)
+    must_names = {str(name).strip().lower() for name in brief.get("must_visit") or []}
+    llm_valid = (
+        llm.provider == "openai_compatible"
+        and llm.status == "sourced"
+        and len(llm.choices) == len(dates)
+        and [choice.get("date") for choice in llm.choices] == dates
+    )
+    if llm_valid:
+        selected_days: list[list[dict[str, Any]]] = []
+        selected_ids: set[str] = set()
+        for choice in llm.choices:
+            day_items = [
+                by_id[ev_id] for ev_id in choice.get("evidence_ids") or [] if ev_id in by_id
+            ]
+            selected_days.append(day_items)
+            selected_ids.update(item["evidence_id"] for item in day_items)
+        present_names = {
+            str(item.get("name") or "").lower() for day in selected_days for item in day
+        }
+        if not all(
+            any(name in present or present in name for present in present_names)
+            for name in must_names
+        ):
+            llm_valid = False
+        else:
+            # Ensure each date has at least one candidate.
+            if any(not day for day in selected_days):
+                llm_valid = False
+    if not llm_valid:
+        selected_days = [[] for _ in dates]
+        ordered = sorted(
+            candidates,
+            key=lambda item: (
+                0 if any(str(item.get("name") or "").lower() == name for name in must_names) else 1,
+                item.get("name", ""),
+            ),
+        )
+        pace = str(brief.get("pace") or "balanced").lower()
+        capacity = (
+            2 if pace in {"relaxed", "slow", "轻松"} else 4 if pace in {"fast", "紧凑"} else 3
+        )
+        cursor = 0
+        for day_index, day in enumerate(selected_days):
+            remaining = max(len(ordered) - cursor, 0)
+            remaining_days = max(len(selected_days) - day_index, 1)
+            take = min(capacity, max(1, (remaining + remaining_days - 1) // remaining_days))
+            for offset in range(take):
+                candidate = ordered[(cursor + offset) % len(ordered)] if ordered else None
+                if candidate:
+                    if candidate not in day:
+                        day.append(candidate)
+            cursor += take
+            # Put required names that might have fallen past capacity onto the current day.
+            for candidate in ordered:
+                name = str(candidate.get("name") or "").lower()
+                if any(name == required for required in must_names):
+                    already = any(
+                        item["evidence_id"] == candidate["evidence_id"]
+                        for previous in selected_days[: day_index + 1]
+                        for item in previous
+                    )
+                    if not already and len(day) < capacity + 2:
+                        day.append(candidate)
+        if llm_info["provider"] == "openai_compatible":
+            llm_info["status"] = "fallback_validation_failed"
+            hub.metrics["warnings"].append(
+                "模型候选选择未通过确定性约束校验，改用本地确定性选择器。"
+            )
+    return selected_days, llm_info
+
+
+def _schedule_day(
+    day_items: list[dict[str, Any]],
+    *,
+    day_index: int,
+    date_value: str,
+    brief: dict[str, Any],
+    hub: ProviderHub,
+) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    total_days = max(len(trip_dates(brief)), day_index)
+    start_window, end_window = daily_window(brief, day_index=day_index, total_days=total_days)
+    cursor = start_window
+    plan_items: list[dict[str, Any]] = []
+    legs: list[dict[str, Any]] = []
+    route_mode = requested_route_mode(brief)
+    route_city = str(brief.get("destination") or "")
+    for index, candidate in enumerate(day_items):
+        candidate_for_lock = {
+            "name": candidate.get("name"),
+            "place_id": candidate.get("place_id"),
+            "evidence_id": candidate.get("evidence_id"),
+            "item_id": f"item_{candidate.get('evidence_id')}",
+        }
+        item = {
+            "item_id": f"item_{candidate['evidence_id']}",
+            "name": candidate["name"],
+            "category": candidate.get("category", "sight"),
+            "day": day_index,
+            "duration_minutes": int(candidate.get("duration_minutes") or 90),
+            "evidence_id": candidate["evidence_id"],
+            "place_id": candidate.get("place_id"),
+            "price": candidate.get("price"),
+            "price_status": candidate.get("price_status", "unknown"),
+            "locked": bool(candidate.get("locked"))
+            or any(
+                _lock_role(lock) not in {"arrival", "departure", "date", "day"}
+                and _item_matches_lock(candidate_for_lock, lock)
+                for lock in brief.get("locked_items") or []
+            ),
+            "provider": candidate.get("provider"),
+            "evidence_status": candidate.get("status"),
+            "accessibility_features": candidate.get("accessibility_features"),
+            "dietary_tags": candidate.get("dietary_tags"),
+        }
+        if index > 0:
+            leg = hub.estimate_route(
+                plan_items[-1],
+                candidate,
+                date_value,
+                mode=route_mode,
+                city=route_city,
+            )
+            legs.append(
+                {
+                    "from": plan_items[-1]["name"],
+                    "to": candidate["name"],
+                    "from_evidence_id": plan_items[-1]["evidence_id"],
+                    "to_evidence_id": candidate["evidence_id"],
+                    **leg,
+                }
+            )
+            cursor += int(leg.get("duration_minutes") or 40)
+        item["start_time"] = hhmm_from_minutes(cursor)
+        cursor += item["duration_minutes"]
+        # Never silently truncate to the daily/arrival window. The validator
+        # will flag outside_daily_window and repair_plan must explicitly shrink
+        # and log the new duration before a plan can pass.
+        item["end_time"] = hhmm_from_minutes(min(cursor, 23 * 60 + 59))
+        plan_items.append(item)
+    return (
+        {"date": date_value, "day": day_index, "items": plan_items, "transport_legs": legs},
+        legs,
+    )
+
+
+def _make_plan(
+    state: TripGraphState,
+    runtime: GraphRuntime,
+    selected_days: list[list[dict[str, Any]]],
+    llm_info: dict[str, Any],
+) -> dict[str, Any]:
+    brief = state["brief"]
+    dates = list(brief.get("dates") or trip_dates(brief))
+    days: list[dict[str, Any]] = []
+    for index, (date_value, items) in enumerate(zip(dates, selected_days, strict=True), start=1):
+        day, _ = _schedule_day(
+            items,
+            day_index=index,
+            date_value=date_value,
+            brief=brief,
+            hub=runtime.provider_hub,
+        )
+        days.append(day)
+    return {
+        "plan_id": new_id("plan"),
+        "trip_id": state["trip_id"],
+        "status": "draft",
+        "title": f"{brief.get('destination')} {len(dates)} 日行程",
+        "destination": brief.get("destination"),
+        "start_date": brief.get("start_date"),
+        "end_date": brief.get("end_date"),
+        "travelers": brief.get("travelers"),
+        "currency": brief.get("currency", "CNY"),
+        "brief": brief,
+        "days": days,
+        "budget": None,
+        "warnings": [],
+        "evidence_ids": [item["evidence_id"] for day in days for item in day["items"]],
+        "memory_context_ids": [
+            hit["memory"]["memory_id"] for hit in state.get("memory_context") or []
+        ],
+        "generation": {
+            "planner_provider": llm_info.get("provider", "deterministic_local"),
+            "planner_status": llm_info.get("status", "demo"),
+            "rag_provider": state.get("provider_info", {}).get("rag", {}),
+            "is_realtime": False,
+        },
+        "generated_at": utcnow().isoformat(),
+    }
+
+
+def _memory_scope_context(brief: dict[str, Any]) -> dict[str, Any]:
+    city = str(brief.get("destination") or "").strip()
+    contract = brief.get("_contract_brief") or {}
+    contract_brief = contract.get("brief") if isinstance(contract, dict) else {}
+    destinations = (contract_brief or {}).get("destinations") or []
+    city_code = ""
+    if destinations and isinstance(destinations[0], dict):
+        city_code = str(destinations[0].get("city_code") or "")
+    context: dict[str, Any] = {}
+    if city:
+        context["city"] = city
+    if city_code:
+        context["city_code"] = city_code
+    if brief.get("start_date"):
+        context["date"] = str(brief.get("start_date"))
+    return context
+
+
+def _apply_memory_context(
+    brief: dict[str, Any], memories: list[dict[str, Any]]
+) -> tuple[dict[str, Any], list[str]]:
+    """Merge consented recalled facts without overwriting explicit trip input."""
+
+    enriched = copy.deepcopy(brief)
+    applied: list[str] = []
+    list_fields = (
+        "preferences",
+        "avoid",
+        "must_visit",
+        "accessibility",
+        "dietary",
+        "hard_constraints",
+        "transport_modes",
+    )
+    scalar_fields = ("pace", "transport", "accommodation", "budget_total")
+    for hit in memories:
+        memory = hit.get("memory") if isinstance(hit.get("memory"), dict) else hit
+        memory_id = str(memory.get("memory_id") or "")
+        value = memory.get("structured") or memory.get("value") or {}
+        if not isinstance(value, dict) or not value:
+            continue
+        used = False
+        for field in list_fields:
+            incoming = value.get(field)
+            if incoming is None:
+                continue
+            values = incoming if isinstance(incoming, list) else [incoming]
+            cleaned = [str(item).strip() for item in values if str(item).strip()]
+            if not cleaned:
+                continue
+            if field == "transport_modes":
+                target = enriched.setdefault("transport_modes", [])
+            else:
+                target = enriched.setdefault(field, [])
+            if not isinstance(target, list):
+                target = []
+                enriched[field] = target
+            existing = {str(item).strip().lower() for item in target}
+            additions = [item for item in cleaned if item.lower() not in existing]
+            if additions:
+                target.extend(additions)
+                used = True
+        for field in scalar_fields:
+            incoming = value.get(field)
+            if incoming is None or incoming == "":
+                continue
+            # Explicit form input has precedence; defaults are only filled when empty.
+            if field == "budget_total":
+                if enriched.get(field) is None:
+                    enriched[field] = float(incoming)
+                    used = True
+            elif not enriched.get(field):
+                enriched[field] = str(incoming)
+                used = True
+        if not enriched.get("pace"):
+            level = value.get("level") or value.get("pace")
+            pace_map = {
+                "relaxed": "relaxed",
+                "slow": "relaxed",
+                "moderate": "balanced",
+                "balanced": "balanced",
+                "intensive": "fast",
+                "fast": "fast",
+            }
+            if str(level or "").lower() in pace_map:
+                enriched["pace"] = pace_map[str(level).lower()]
+                used = True
+        max_stops = value.get("max_daily_stops")
+        if isinstance(max_stops, int) and max_stops > 0:
+            constraint = f"每天最多{max_stops}个景点"
+            constraints = enriched.setdefault("hard_constraints", [])
+            if constraint not in constraints:
+                constraints.append(constraint)
+                used = True
+        if used and memory_id:
+            applied.append(memory_id)
+    enriched["memory_applied_ids"] = list(dict.fromkeys(applied))
+    return enriched, list(dict.fromkeys(applied))
+
+
+def run_trip_graph(
+    settings: Settings,
+    session: Session,
+    task: TaskRow,
+    worker_id: str,
+    prior_state: dict[str, Any] | None,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    runtime = GraphRuntime(settings, session, task, worker_id)
+    raw_brief = dict(task.request_payload.get("brief") or task.request_payload or {})
+    initial: TripGraphState = {
+        **(
+            {"answers": prior_state.get("answers")}
+            if prior_state and prior_state.get("answers")
+            else {}
+        ),
+        "raw_brief": raw_brief,
+        "task_id": task.task_id,
+        "trip_id": task.trip_id,
+        "repair_count": int(prior_state.get("repair_count", 0)) if prior_state else 0,
+        "repair_actions": list(prior_state.get("repair_actions") or []) if prior_state else [],
+        "validation_history": list(prior_state.get("validation_history") or [])
+        if prior_state
+        else [],
+        "warnings": list(prior_state.get("warnings") or []) if prior_state else [],
+    }
+
+    def intake(state: TripGraphState) -> TripGraphState:
+        started = runtime.start_node("intake", "解析旅行简报与必填约束")
+        brief = normalize_brief(state["raw_brief"], state.get("answers"))
+        questions = missing_questions(brief)
+        runtime.sync_working_memory(state, "intake")
+        runtime.finish_node(
+            "intake",
+            started,
+            {"missing_count": len(questions), "destination": brief.get("destination")},
+        )
+        return {
+            "brief": brief,
+            "missing_questions": questions,
+            "needs_clarification": bool(questions),
+        }
+
+    def clarify(state: TripGraphState) -> TripGraphState:
+        started = runtime.start_node("clarify", "等待必要澄清信息")
+        runtime.sync_working_memory(state, "clarify")
+        runtime.finish_node("clarify", started, {"question_count": len(state["missing_questions"])})
+        return {}
+
+    def context_build(state: TripGraphState) -> TripGraphState:
+        started = runtime.start_node("context_build", "检索设备长期记忆并编译上下文")
+        brief = state["brief"]
+        query = " ".join(
+            [
+                str(brief.get("destination") or ""),
+                *[str(item) for item in brief.get("preferences") or []],
+                str(brief.get("pace") or ""),
+                str(brief.get("transport") or ""),
+                str(brief.get("accommodation") or ""),
+            ]
+        ).strip()
+        memories = (
+            retrieve_context_memories(
+                session,
+                device_id=task.device_id,
+                query=query,
+                default_enabled=settings.memory_default_enabled,
+                scope_context=_memory_scope_context(brief),
+            )
+            if query
+            else []
+        )
+        enriched_brief, _applied = _apply_memory_context(brief, memories)
+        state = {**state, "brief": enriched_brief, "memory_context": memories}
+        runtime.sync_working_memory(state, "context_build")
+        runtime.finish_node("context_build", started, {"memory_count": len(memories)})
+        return {"brief": enriched_brief, "memory_context": memories}
+
+    def research(state: TripGraphState) -> TripGraphState:
+        started = runtime.start_node("research", "检索候选地点、天气与 RAG 证据")
+        brief = state["brief"]
+        # These three research dependencies are independent. Each branch owns its
+        # SQLAlchemy Session so SQLite/PostgreSQL connections are never shared
+        # across threads; deterministic merge order keeps output reproducible.
+        # Worker threads never touch the main planning Session: writes are
+        # short-lived, fenced and serialized; budget commits happen on the main
+        # thread through an acknowledgement queue.
+        from concurrent.futures import ThreadPoolExecutor
+
+        bind = session.get_bind()
+        budget_events: queue.Queue[tuple[dict[str, Any], threading.Event, dict[str, Any]]] = (
+            queue.Queue()
+        )
+
+        def persist_from_worker_thread(snapshot: dict[str, Any]) -> None:
+            acknowledged = threading.Event()
+            outcome: dict[str, Any] = {"error": None}
+            budget_events.put((dict(snapshot), acknowledged, outcome))
+            if not acknowledged.wait(timeout=max(5.0, float(settings.tool_timeout_seconds))):
+                raise RuntimeError("budget_persistence_timeout")
+            if outcome["error"] is not None:
+                raise outcome["error"]
+
+        def run_branch(method_name: str, branch_brief: dict[str, Any]) -> list[dict[str, Any]]:
+            with Session(bind=bind, expire_on_commit=False) as branch_session:
+                branch_hub = ProviderHub(
+                    settings,
+                    branch_session,
+                    device_id=task.device_id,
+                    session_id=task.session_id,
+                    trip_id=task.trip_id,
+                    task_id=task.task_id,
+                    budget=runtime.budget,
+                    write_lock=runtime.write_lock,
+                    commit_writes=True,
+                )
+                output = getattr(branch_hub, method_name)(branch_brief)
+                branch_session.commit()
+                return output
+
+        previous_budget_callback = runtime.budget.replace_persist_callback(
+            persist_from_worker_thread
+        )
+        persist_error: Exception | None = None
+
+        def drain_budget_events() -> None:
+            nonlocal persist_error
+            while True:
+                try:
+                    snapshot, acknowledged, outcome = budget_events.get_nowait()
+                except queue.Empty:
+                    return
+                try:
+                    if persist_error is not None:
+                        raise persist_error
+                    runtime._persist_budget_snapshot(snapshot)
+                except Exception as exc:  # noqa: BLE001
+                    persist_error = persist_error or exc
+                    outcome["error"] = exc
+                finally:
+                    acknowledged.set()
+
+        futures: list[Any] = []
+        try:
+            with ThreadPoolExecutor(
+                max_workers=max(1, min(3, settings.tool_concurrency)),
+                thread_name_prefix="research",
+            ) as pool:
+                futures = [
+                    pool.submit(run_branch, "discover_pois", copy.deepcopy(brief)),
+                    pool.submit(run_branch, "research_rag", copy.deepcopy(brief)),
+                    pool.submit(run_branch, "weather", copy.deepcopy(brief)),
+                ]
+                pending = set(futures)
+                while pending:
+                    drain_budget_events()
+                    _done, pending = wait(
+                        pending,
+                        timeout=0.02,
+                        return_when=FIRST_COMPLETED,
+                    )
+                drain_budget_events()
+        finally:
+            runtime.budget.replace_persist_callback(previous_budget_callback)
+            session.rollback()
+        if persist_error is not None:
+            raise persist_error
+        discover_future, rag_future, weather_future = futures
+        candidates = discover_future.result()
+        rag_evidence = rag_future.result()
+        weather_evidence = weather_future.result()
+        runtime.check_cancelled()
+        runtime.provider_hub.metrics["warnings"] = list(
+            dict.fromkeys(runtime.provider_hub.metrics["warnings"])
+        )
+        evidence = list(candidates) + rag_evidence + weather_evidence
+        warnings = list(
+            dict.fromkeys([*state.get("warnings", []), *runtime.provider_hub.metrics["warnings"]])
+        )
+        providers = settings.provider_summary()
+        runtime.sync_working_memory({**state, "evidence": evidence}, "research")
+        runtime.finish_node(
+            "research",
+            started,
+            {
+                "candidate_count": len(candidates),
+                "evidence_count": len(evidence),
+                "rag_provider": providers["rag"]["active_provider"],
+                "map_provider": providers["maps"]["active_provider"],
+            },
+        )
+        return {
+            "candidates": candidates,
+            "evidence": evidence,
+            "evidence_ids": [item["evidence_id"] for item in evidence],
+            "warnings": warnings,
+            "provider_info": providers,
+        }
+
+    def planner(state: TripGraphState) -> TripGraphState:
+        started = runtime.start_node("planner", "按约束编排每日候选与路线")
+        selected_days, llm_info = _select_candidates_for_day(state, runtime)
+        plan = _make_plan(state, runtime, selected_days, llm_info)
+        warnings = list(
+            dict.fromkeys([*state.get("warnings", []), *runtime.provider_hub.metrics["warnings"]])
+        )
+        plan["warnings"] = warnings
+        runtime.sync_working_memory({**state, "plan": plan}, "planner")
+        runtime.finish_node(
+            "planner",
+            started,
+            {
+                "day_count": len(plan["days"]),
+                "item_count": sum(len(day["items"]) for day in plan["days"]),
+                "provider": llm_info["provider"],
+                "status": llm_info["status"],
+            },
+        )
+        return {"plan": plan, "plan_draft": plan, "llm_result": llm_info, "warnings": warnings}
+
+    def validate(state: TripGraphState) -> TripGraphState:
+        started = runtime.start_node("validate", "执行确定性时间、证据、锁定与路线校验")
+        evidence = _evidence_rows(session, state.get("evidence_ids") or [])
+        if not evidence:
+            evidence = list(state.get("evidence") or [])
+        report = validate_plan(state["plan"], state["brief"], evidence)
+        history = [
+            *state.get("validation_history", []),
+            {"repair_round": state.get("repair_count", 0), **report},
+        ]
+        payload = {
+            "passed": report["passed"],
+            "hard_failure_count": report["hard_failure_count"],
+            "repair_round": state.get("repair_count", 0),
+            "codes": [failure["code"] for failure in report["hard_failures"]],
+        }
+        runtime.finish_node("validate", started, payload)
+        if not report["passed"]:
+            runtime._emit("validation.failed", "validate", payload)
+        return {"validation_report": report, "validation_history": history}
+
+    def repair(state: TripGraphState) -> TripGraphState:
+        round_no = int(state.get("repair_count", 0)) + 1
+        started = runtime.start_node("repair", f"执行第 {round_no} 轮定点修复")
+        plan = copy.deepcopy(state["plan"])
+        brief = state["brief"]
+        actions = list(state.get("repair_actions") or [])
+        if any(
+            failure["code"] == "must_visit_missing"
+            for failure in state["validation_report"].get("hard_failures", [])
+        ):
+            plan, added = add_missing_must_visit(plan, brief, state.get("candidates") or [])
+            actions.extend(added)
+            if added:
+                for day in plan.get("days") or []:
+                    day["transport_legs"] = []
+        repaired, more = repair_plan(
+            plan,
+            brief,
+            state["validation_report"],
+            state.get("candidates") or [],
+        )
+        actions.extend(more)
+        candidate_map = {
+            candidate["evidence_id"]: candidate for candidate in state.get("candidates") or []
+        }
+        for day_index, day in enumerate(repaired.get("days") or [], start=1):
+            rebuilt_items = []
+            for item in day.get("items") or []:
+                candidate = candidate_map.get(str(item.get("evidence_id") or ""))
+                if candidate:
+                    rebuilt_items.append(
+                        {
+                            **candidate,
+                            "name": item["name"],
+                            "duration_minutes": int(
+                                item.get(
+                                    "duration_minutes",
+                                    candidate.get("duration_minutes", 90),
+                                )
+                            ),
+                            "locked": bool(item.get("locked", candidate.get("locked", False))),
+                        }
+                    )
+                else:
+                    # A user-provided replacement keeps its own evidence-backed item.
+                    rebuilt_items.append(
+                        {
+                            "name": item["name"],
+                            "evidence_id": item.get("evidence_id"),
+                            "category": item.get("category", "sight"),
+                            "duration_minutes": item.get("duration_minutes", 90),
+                            "price": item.get("price"),
+                            "price_status": item.get("price_status", "unknown"),
+                            "provider": item.get("provider"),
+                            "status": item.get("evidence_status"),
+                            "locked": item.get("locked", False),
+                        }
+                    )
+            scheduled, _ = _schedule_day(
+                rebuilt_items,
+                day_index=day_index,
+                date_value=day["date"],
+                brief=brief,
+                hub=runtime.provider_hub,
+            )
+            day["items"] = scheduled["items"]
+            day["transport_legs"] = scheduled["transport_legs"]
+        repaired["warnings"] = list(
+            dict.fromkeys(
+                [*repaired.get("warnings", []), *runtime.provider_hub.metrics["warnings"]]
+            )
+        )
+        repair_count = round_no
+        runtime.sync_working_memory(
+            {**state, "plan": repaired, "repair_count": repair_count}, "repair"
+        )
+        runtime.finish_node(
+            "repair",
+            started,
+            {"repair_round": repair_count, "action_count": len(set(actions))},
+        )
+        return {
+            "plan": repaired,
+            "plan_draft": repaired,
+            "repair_count": repair_count,
+            "repair_actions": list(dict.fromkeys(actions)),
+            "warnings": repaired["warnings"],
+        }
+
+    def budget(state: TripGraphState) -> TripGraphState:
+        started = runtime.start_node("budget", "确定性计算七类预算与未知金额")
+        plan = copy.deepcopy(state["plan"])
+        plan["budget"] = calculate_budget(state["brief"], day_items=plan.get("days") or [])
+        gate = validate_budget_gate(plan)
+        plan["warnings"] = list(
+            dict.fromkeys(
+                [
+                    *plan.get("warnings", []),
+                    *plan["budget"].get("warnings", []),
+                    *gate.get("warnings", []),
+                ]
+            )
+        )
+        runtime.sync_working_memory({**state, "plan": plan}, "budget")
+        runtime.finish_node(
+            "budget",
+            started,
+            {
+                "status": plan["budget"]["status"],
+                "unknown_count": plan["budget"]["unknown_count"],
+                "total_known_max": plan["budget"]["total_known_max"],
+                "gate_passed": gate["passed"],
+            },
+        )
+        return {"plan": plan, "budget_gate": gate}
+
+    def finalize(state: TripGraphState) -> TripGraphState:
+        started = runtime.start_node("finalize", "整理计划快照与来源")
+        plan = copy.deepcopy(state["plan"])
+        validation = copy.deepcopy(state["validation_report"])
+        budget_gate = state.get("budget_gate") or {"passed": False}
+        if not budget_gate.get("passed"):
+            validation["passed"] = False
+            validation.setdefault("hard_failures", []).extend(budget_gate.get("hard_failures", []))
+        evidence = _evidence_rows(
+            session,
+            list(dict.fromkeys([*state.get("evidence_ids", []), *plan.get("evidence_ids", [])])),
+        )
+        # Include weather/RAG evidence even though they are not POI field references.
+        all_ids = list(
+            dict.fromkeys(
+                [
+                    *plan.get("evidence_ids", []),
+                    *(ev["evidence_id"] for ev in state.get("evidence") or []),
+                ]
+            )
+        )
+        evidence = _evidence_rows(session, all_ids)
+        plan["evidence"] = evidence
+        plan["validation"] = validation
+        plan["warnings"] = list(
+            dict.fromkeys([*plan.get("warnings", []), *validation.get("warnings", [])])
+        )
+        plan["provider_info"] = state.get("provider_info") or settings.provider_summary()
+        plan["repair_count"] = int(state.get("repair_count", 0))
+        plan["repair_actions"] = list(state.get("repair_actions") or [])
+        plan["memory_context_ids"] = [
+            hit.get("memory", {}).get("memory_id") for hit in state.get("memory_context") or []
+        ]
+        terminal = "succeeded" if validation.get("passed") else "failed"
+        runtime.sync_working_memory(
+            {**state, "plan": plan, "terminal_status": terminal}, "finalize"
+        )
+        runtime.finish_node("finalize", started, {"terminal_status": terminal})
+        result: TripGraphState = {
+            "plan": plan,
+            "validation_report": validation,
+            "terminal_status": terminal,
+        }
+        if terminal == "failed":
+            result["error_code"] = "hard_constraint_failed"
+            result["error_message"] = "确定性校验在最多两轮修复后仍未通过；未提交任何计划版本。"
+        return result
+
+    def after_intake(state: TripGraphState) -> str:
+        return "clarify" if state.get("needs_clarification") else "context_build"
+
+    def after_validate(state: TripGraphState) -> str:
+        report = state.get("validation_report") or {}
+        if report.get("passed"):
+            return "budget"
+        if int(state.get("repair_count", 0)) < 2:
+            return "repair"
+        return END
+
+    graph = StateGraph(TripGraphState)
+    graph.add_node("intake", intake)
+    graph.add_node("clarify", clarify)
+    graph.add_node("context_build", context_build)
+    graph.add_node("research", research)
+    graph.add_node("planner", planner)
+    graph.add_node("validate", validate)
+    graph.add_node("repair", repair)
+    graph.add_node("budget", budget)
+    graph.add_node("finalize", finalize)
+    graph.add_edge(START, "intake")
+    graph.add_conditional_edges(
+        "intake", after_intake, {"clarify": "clarify", "context_build": "context_build"}
+    )
+    graph.add_edge("clarify", END)
+    graph.add_edge("context_build", "research")
+    graph.add_edge("research", "planner")
+    graph.add_edge("planner", "validate")
+    graph.add_conditional_edges(
+        "validate",
+        after_validate,
+        {"budget": "budget", "repair": "repair", END: END},
+    )
+    graph.add_edge("repair", "validate")
+    graph.add_edge("budget", "finalize")
+    graph.add_edge("finalize", END)
+    compiled = graph.compile()
+    try:
+        result = dict(compiled.invoke(initial))
+    except Exception as exc:
+        exc.metrics = runtime.finish_metrics()
+        raise
+    result["metrics"] = runtime.finish_metrics()
+    if result.get("provider_info"):
+        result["provider_info"] = {
+            **result["provider_info"],
+            "warnings": runtime.provider_hub.metrics["warnings"],
+        }
+    if result.get("plan") and result.get("provider_info"):
+        result["plan"]["provider_info"] = result["provider_info"]
+    return result, runtime.finish_metrics()
+
+
+def _parse_instruction(instruction: str) -> list[dict[str, Any]]:
+    text = instruction.strip()
+    ops: list[dict[str, Any]] = []
+    patterns = [
+        (
+            r"(?:把|将|replace)\s*[“\"']?(.+?)[”\"']?\s*(?:换成|替换为|with)\s*[“\"']?(.+?)[”\"']?[。.!！]?$",
+            "replace",
+        ),
+        (r"(?:删除|去掉|移除|remove)\s*[“\"']?(.+?)[”\"']?[。.!！]?$", "remove"),
+        (r"(?:增加|添加|add)\s*[“\"']?(.+?)[”\"']?[。.!！]?$", "add"),
+    ]
+    for pattern, op_type in patterns:
+        match = re.search(pattern, text, flags=re.I)
+        if match:
+            if op_type == "replace":
+                ops.append(
+                    {
+                        "type": "replace",
+                        "target": match.group(1).strip(),
+                        "replacement": match.group(2).strip(),
+                    }
+                )
+            else:
+                ops.append(
+                    {
+                        "type": op_type,
+                        "target": match.group(1).strip(),
+                        "item": match.group(1).strip(),
+                    }
+                )
+    budget_match = re.search(r"(?:预算|budget).*?(\d+(?:\.\d+)?)", text, flags=re.I)
+    if budget_match:
+        ops.append({"type": "update_budget", "amount": float(budget_match.group(1))})
+    return ops
+
+
+def _find_item(
+    plan: dict[str, Any], target: str
+) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]] | None:
+    needle = target.strip().lower()
+    for day in plan.get("days") or []:
+        for item in day.get("items") or []:
+            name = str(item.get("name") or "").lower()
+            item_id = str(item.get("item_id") or "").lower()
+            evidence_id = str(item.get("evidence_id") or "").lower()
+            if (
+                needle == name
+                or needle in name
+                or (name and name in needle)
+                or needle == item_id
+                or needle == evidence_id
+            ):
+                return day, item, day
+    return None
+
+
+def _locked_edit_target(brief: dict[str, Any], item: dict[str, Any]) -> bool:
+    if item.get("locked"):
+        return True
+    for lock in brief.get("locked_items") or []:
+        if _lock_role(lock) in {"arrival", "departure", "date"}:
+            continue
+        if _item_matches_lock(item, lock):
+            return True
+    return False
+
+
+def _diff_plans(
+    base: dict[str, Any], candidate: dict[str, Any], explicit: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    base_items = {
+        item.get("item_id") or item.get("name"): (day, item)
+        for day in base.get("days") or []
+        for item in day.get("items") or []
+    }
+    cand_items = {
+        item.get("item_id") or item.get("name"): (day, item)
+        for day in candidate.get("days") or []
+        for item in day.get("items") or []
+    }
+    resolved_replacements: dict[str, str] = {}
+    for op in explicit:
+        if op.get("type") != "replace":
+            continue
+        target_raw = str(op.get("target") or "").lower()
+        replacement = str(op.get("replacement") or "")
+        for _, base_item in base_items.values():
+            base_name = str(base_item.get("name") or "").lower()
+            if target_raw and (
+                target_raw == base_name
+                or target_raw == str(base_item.get("item_id") or "").lower()
+                or target_raw == str(base_item.get("evidence_id") or "").lower()
+            ):
+                resolved_replacements[base_name] = replacement
+    diff: list[dict[str, Any]] = []
+    for key, (day, item) in base_items.items():
+        name = str(item.get("name") or "")
+        if key in cand_items:
+            new_day, new_item = cand_items[key]
+            if new_day["date"] != day["date"] or new_item.get("start_time") != item.get(
+                "start_time"
+            ):
+                diff.append(
+                    {
+                        "type": "move",
+                        "target": name,
+                        "from_day": day.get("day"),
+                        "to_day": new_day.get("day"),
+                        "before": {"date": day["date"], "start_time": item.get("start_time")},
+                        "after": {
+                            "date": new_day["date"],
+                            "start_time": new_item.get("start_time"),
+                        },
+                    }
+                )
+            else:
+                diff.append({"type": "keep", "target": name, "day": day.get("day")})
+        else:
+            replacement = resolved_replacements.get(name.lower())
+            if replacement:
+                diff.append({"type": "replace", "target": name, "replacement": replacement})
+            else:
+                diff.append({"type": "remove", "target": name})
+    for key, (day, item) in cand_items.items():
+        if key not in base_items:
+            if any(
+                op.get("type") == "replace"
+                and str(item.get("name") or "").lower() == str(op.get("replacement") or "").lower()
+                for op in explicit
+            ):
+                continue
+            diff.append(
+                {
+                    "type": "add",
+                    "target": item.get("name"),
+                    "day": day.get("day"),
+                    "after": item,
+                }
+            )
+    if base.get("budget") != candidate.get("budget"):
+        diff.append(
+            {
+                "type": "budget_change",
+                "before": base.get("budget"),
+                "after": candidate.get("budget"),
+            }
+        )
+    return diff
+
+
+def run_edit_graph(
+    settings: Settings,
+    session: Session,
+    task: TaskRow,
+    worker_id: str,
+    base_plan: dict[str, Any],
+    base_version: int,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    runtime = GraphRuntime(settings, session, task, worker_id)
+    initial: EditGraphState = {
+        "task_id": task.task_id,
+        "trip_id": task.trip_id,
+        "proposal_id": task.proposal_id,
+        "base_version": base_version,
+        "base_plan": copy.deepcopy(base_plan),
+        "brief": copy.deepcopy(base_plan.get("brief") or {}),
+        "instruction": str(task.request_payload.get("instruction") or ""),
+        "ops": list(task.request_payload.get("ops") or []),
+        "repair_count": 0,
+        "validation_history": [],
+        "warnings": [],
+    }
+
+    def edit_intake(state: EditGraphState) -> EditGraphState:
+        started = runtime.start_node("edit_intake", "解析局部调整目标、锁定项与基准版本")
+        explicit = list(state.get("ops") or [])
+        normalized: list[dict[str, Any]] = []
+        for op in explicit:
+            normalized.append(
+                {
+                    "type": str(op.get("type") or op.get("op") or "").lower().replace("-", "_"),
+                    **{k: v for k, v in op.items() if k not in {"type", "op"}},
+                }
+            )
+        if not normalized and state.get("instruction"):
+            normalized = _parse_instruction(state["instruction"])
+        if not normalized:
+            normalized = [
+                {"type": "unresolved_instruction", "instruction": state.get("instruction")}
+            ]
+        runtime.finish_node(
+            "edit_intake",
+            started,
+            {"operation_count": len(normalized), "types": [op["type"] for op in normalized]},
+        )
+        return {"normalized_ops": normalized}
+
+    def edit_context(state: EditGraphState) -> EditGraphState:
+        started = runtime.start_node("context_build", "加载当前已确认快照与相关记忆")
+        brief = state["brief"]
+        memories = retrieve_context_memories(
+            session,
+            device_id=task.device_id,
+            query=f"{brief.get('destination', '')} {state.get('instruction', '')}".strip(),
+            default_enabled=settings.memory_default_enabled,
+            scope_context=_memory_scope_context(brief),
+        )
+        enriched_brief, _applied = _apply_memory_context(brief, memories)
+        runtime.finish_node("context_build", started, {"memory_count": len(memories)})
+        return {"brief": enriched_brief, "memory_context": memories}
+
+    def edit_apply(state: EditGraphState) -> EditGraphState:
+        started = runtime.start_node("edit_apply", "生成候选快照与差异，不修改当前版本")
+        candidate = copy.deepcopy(state["base_plan"])
+        brief = state["brief"]
+        brief = copy.deepcopy(brief)
+        candidate["brief"] = brief
+        candidate.pop("version", None)
+        candidate["status"] = "draft"
+        candidate["plan_id"] = new_id("plan")
+        candidate["base_version"] = state["base_version"]
+        explicit = list(state.get("normalized_ops") or [])
+        actions: list[str] = []
+        errors: list[dict[str, Any]] = []
+        new_evidence: list[dict[str, Any]] = []
+        for op_index, op in enumerate(explicit):
+            op_type = str(op.get("type") or "").lower()
+            target = str(op.get("target") or op.get("item") or "").strip()
+            if op_type == "keep":
+                actions.append(f"保留：{target}")
+                continue
+            if op_type == "update_budget":
+                amount = op.get("amount")
+                if amount is None:
+                    errors.append(
+                        {"code": "budget_amount_missing", "message": "预算调整缺少金额。"}
+                    )
+                    continue
+                category = op.get("category")
+                if category:
+                    costs = dict(brief.get("known_costs") or {})
+                    costs[str(category)] = float(amount)
+                    brief["known_costs"] = costs
+                    candidate["brief"] = brief
+                else:
+                    brief["budget_total"] = float(amount)
+                    candidate["brief"] = brief
+                actions.append(f"调整预算：{category or 'budget_total'} = {amount}")
+                continue
+            if op_type in {"lock", "unlock"}:
+                found = _find_item(candidate, target)
+                if found is None:
+                    matching_locks = [
+                        lock
+                        for lock in brief.get("locked_items") or []
+                        if target.lower()
+                        and (
+                            target.lower() in _locked_name(lock)
+                            or _locked_name(lock) in target.lower()
+                        )
+                    ]
+                    if op_type == "unlock" and matching_locks:
+                        brief["locked_items"] = [
+                            lock
+                            for lock in brief.get("locked_items") or []
+                            if lock not in matching_locks
+                        ]
+                        for lock in matching_locks:
+                            role = _lock_role(lock)
+                            if role == "arrival":
+                                brief["arrival_constraint"] = None
+                            elif role == "departure":
+                                brief["departure_constraint"] = None
+                        candidate["brief"] = brief
+                        actions.append(f"已解锁约束：{target}")
+                        continue
+                    errors.append(
+                        {"code": "edit_target_not_found", "message": f"未找到目标项“{target}”。"}
+                    )
+                    continue
+                _, item, _ = found
+                item["locked"] = op_type == "lock"
+                if op_type == "unlock":
+                    matching_locks = [
+                        lock
+                        for lock in brief.get("locked_items") or []
+                        if _item_matches_lock(item, lock) or target.lower() == _locked_name(lock)
+                    ]
+                    brief["locked_items"] = [
+                        lock
+                        for lock in brief.get("locked_items") or []
+                        if lock not in matching_locks
+                    ]
+                    for lock in matching_locks:
+                        role = _lock_role(lock)
+                        if role == "arrival":
+                            brief["arrival_constraint"] = None
+                        elif role == "departure":
+                            brief["departure_constraint"] = None
+                else:
+                    brief["locked_items"] = [
+                        *(brief.get("locked_items") or []),
+                        {
+                            "target_kind": "item",
+                            "target_ref": item.get("item_id") or item.get("name"),
+                            "name": item.get("name"),
+                            "reason": f"用户锁定 {item.get('name')}",
+                        },
+                    ]
+                candidate["brief"] = brief
+                actions.append(f"{'锁定' if op_type == 'lock' else '解锁'}：{item.get('name')}")
+                continue
+            if op_type == "set_preference":
+                value = op.get("value")
+                if isinstance(value, dict):
+                    preference = value.get("preference") or value.get("value")
+                    if isinstance(preference, list):
+                        brief["preferences"] = list(
+                            dict.fromkeys([*(brief.get("preferences") or []), *preference])
+                        )
+                    elif preference:
+                        brief["preferences"] = list(
+                            dict.fromkeys([*(brief.get("preferences") or []), str(preference)])
+                        )
+                    actions.append("更新旅行偏好")
+                candidate["brief"] = brief
+                continue
+            if op_type == "set_transport":
+                value = op.get("value")
+                if isinstance(value, dict):
+                    mode = value.get("mode") or value.get("transport") or value.get("value")
+                else:
+                    mode = value
+                if mode:
+                    brief["transport"] = str(mode)
+                    actions.append(f"更新交通偏好：{mode}")
+                candidate["brief"] = brief
+                continue
+            if op_type not in {"remove", "replace", "add", "move"}:
+                errors.append(
+                    {
+                        "code": "edit_instruction_unresolved",
+                        "message": "无法确定性解析该编辑指令；请使用结构化 ops（remove/replace/add/move/update_budget）。",
+                    }
+                )
+                continue
+            if op_type == "add":
+                raw_item = op.get("item") or op.get("replacement") or target
+                if isinstance(raw_item, dict):
+                    name = str(raw_item.get("name") or "").strip()
+                    duration = int(raw_item.get("duration_minutes") or 90)
+                    category = str(raw_item.get("category") or "sight")
+                    day_no = int(op.get("day") or raw_item.get("day") or 1)
+                else:
+                    name = str(raw_item or "").strip()
+                    duration, category, day_no = 90, "sight", int(op.get("day") or 1)
+                if not name or day_no < 1 or day_no > len(candidate.get("days") or []):
+                    errors.append(
+                        {"code": "add_target_invalid", "message": "新增项名称或日期无效。"}
+                    )
+                    continue
+                ev = runtime.provider_hub.add_evidence(
+                    kind="poi",
+                    provider="user_input",
+                    status="user_provided",
+                    title=name,
+                    content="用户通过编辑提案明确要求新增；未核验实时开放、票价与位置。",
+                    normalized={
+                        "name": name,
+                        "place_id": None,
+                        "category": category,
+                        "duration_minutes": duration,
+                        "opening_hours": None,
+                        "price": None,
+                        "price_status": "unknown",
+                        "coordinates": None,
+                        "must_visit": True,
+                    },
+                    source_url="user://edit-proposal/add",
+                    source_record_id=f"proposal:{task.proposal_id}:{op_index}",
+                    confidence=1.0,
+                )
+                new_evidence.append(ev)
+                candidate["days"][day_no - 1].setdefault("items", []).append(
+                    {
+                        "item_id": f"item_{ev['evidence_id']}",
+                        "name": name,
+                        "category": category,
+                        "day": day_no,
+                        "duration_minutes": duration,
+                        "start_time": "18:00",
+                        "end_time": hhmm_from_minutes(18 * 60 + min(duration, 60)),
+                        "evidence_id": ev["evidence_id"],
+                        "place_id": None,
+                        "price": None,
+                        "price_status": "unknown",
+                        "locked": False,
+                        "provider": "user_input",
+                        "evidence_status": "user_provided",
+                    }
+                )
+                actions.append(f"新增：{name}")
+                continue
+            found = _find_item(candidate, target)
+            if found is None:
+                errors.append(
+                    {"code": "edit_target_not_found", "message": f"未找到目标项“{target}”。"}
+                )
+                continue
+            day, item, _ = found
+            if _locked_edit_target(brief, item):
+                errors.append(
+                    {
+                        "code": "locked_item_immutable",
+                        "message": f"“{item.get('name')}”为锁定项，必须由用户先显式解锁。",
+                    }
+                )
+                continue
+            if op_type == "remove":
+                day["items"] = [value for value in day.get("items") or [] if value is not item]
+                actions.append(f"删除：{item.get('name')}")
+            elif op_type == "replace":
+                replacement = str(op.get("replacement") or "").strip()
+                if not replacement:
+                    errors.append(
+                        {"code": "replacement_missing", "message": "替换操作缺少 replacement。"}
+                    )
+                    continue
+                ev = runtime.provider_hub.add_evidence(
+                    kind="poi",
+                    provider="user_input",
+                    status="user_provided",
+                    title=replacement,
+                    content="用户通过编辑提案明确要求替换为该项目；未核验实时开放、票价与位置。",
+                    normalized={
+                        "name": replacement,
+                        "place_id": None,
+                        "category": item.get("category", "sight"),
+                        "duration_minutes": int(item.get("duration_minutes") or 90),
+                        "opening_hours": None,
+                        "price": None,
+                        "price_status": "unknown",
+                        "coordinates": None,
+                        "must_visit": False,
+                    },
+                    source_url="user://edit-proposal/replace",
+                    source_record_id=f"proposal:{task.proposal_id}:{op_index}",
+                    confidence=1.0,
+                )
+                new_evidence.append(ev)
+                old_name = item.get("name")
+                item.clear()
+                item.update(
+                    {
+                        "item_id": f"item_{ev['evidence_id']}",
+                        "name": replacement,
+                        "category": "sight",
+                        "day": day.get("day"),
+                        "duration_minutes": 90,
+                        "start_time": "10:00",
+                        "end_time": "11:30",
+                        "evidence_id": ev["evidence_id"],
+                        "place_id": None,
+                        "price": None,
+                        "price_status": "unknown",
+                        "locked": False,
+                        "provider": "user_input",
+                        "evidence_status": "user_provided",
+                    }
+                )
+                actions.append(f"替换：{old_name} → {replacement}")
+            elif op_type == "move":
+                new_day_no = int(op.get("new_day") or op.get("day") or 0)
+                if new_day_no < 1 or new_day_no > len(candidate.get("days") or []):
+                    errors.append({"code": "move_day_invalid", "message": "移动目标日期无效。"})
+                    continue
+                day["items"] = [value for value in day.get("items") or [] if value is not item]
+                item["day"] = new_day_no
+                candidate["days"][new_day_no - 1].setdefault("items", []).append(item)
+                actions.append(f"移动：{item.get('name')} → 第 {new_day_no} 天")
+        if errors:
+            runtime.finish_node(
+                "edit_apply",
+                started,
+                {"error_count": len(errors), "errors": [e["code"] for e in errors]},
+            )
+            return {
+                "candidate_plan": candidate,
+                "warnings": [error["message"] for error in errors],
+                "error_code": errors[0]["code"] if len(errors) == 1 else "edit_validation_failed",
+                "error_message": "; ".join(error["message"] for error in errors),
+                "terminal_status": "failed",
+            }
+        # Rebuild schedule and route only for actual adjacent edges.
+        candidate_map = {}
+        for day in candidate.get("days") or []:
+            for item in day.get("items") or []:
+                candidate_map[item.get("evidence_id")] = item
+        for day_index, day in enumerate(candidate.get("days") or [], start=1):
+            raw_items = []
+            for item in day.get("items") or []:
+                item["day"] = day_index
+                raw_items.append(
+                    {
+                        "name": item["name"],
+                        "evidence_id": item["evidence_id"],
+                        "category": item.get("category", "sight"),
+                        "duration_minutes": int(item.get("duration_minutes") or 90),
+                        "price": item.get("price"),
+                        "price_status": item.get("price_status", "unknown"),
+                        "provider": item.get("provider"),
+                        "status": item.get("evidence_status"),
+                        "locked": item.get("locked", False),
+                    }
+                )
+            scheduled, _ = _schedule_day(
+                raw_items,
+                day_index=day_index,
+                date_value=day["date"],
+                brief=brief,
+                hub=runtime.provider_hub,
+            )
+            day["items"] = scheduled["items"]
+            day["transport_legs"] = scheduled["transport_legs"]
+        base_evidence = list(state["base_plan"].get("evidence") or [])
+        candidate["evidence"] = [*base_evidence, *new_evidence]
+        candidate["evidence_ids"] = [
+            item["evidence_id"]
+            for day in candidate.get("days") or []
+            for item in day.get("items") or []
+        ]
+        candidate["memory_context_ids"] = [
+            hit.get("memory", {}).get("memory_id") for hit in state.get("memory_context") or []
+        ]
+        candidate["generation"] = {
+            **(candidate.get("generation") or {}),
+            "editor_provider": "deterministic_local",
+            "base_version": state["base_version"],
+        }
+        diff = _diff_plans(state["base_plan"], candidate, explicit)
+        runtime.finish_node(
+            "edit_apply",
+            started,
+            {"action_count": len(actions), "diff_count": len(diff), "actions": actions},
+        )
+        return {
+            "candidate_plan": candidate,
+            "diff": diff,
+            "warnings": actions,
+            "terminal_status": "running",
+        }
+
+    def validate(state: EditGraphState) -> EditGraphState:
+        started = runtime.start_node("validate", "校验编辑后的锁定项、时间、来源与路线")
+        brief = state["candidate_plan"].get("brief") or state["brief"]
+        evidence = list(state["candidate_plan"].get("evidence") or [])
+        known_ids = {ev["evidence_id"] for ev in evidence}
+        missing_ids = [
+            ev_id
+            for ev_id in state["candidate_plan"].get("evidence_ids") or []
+            if ev_id not in known_ids
+        ]
+        if missing_ids:
+            evidence.extend(_evidence_rows(session, missing_ids))
+        report = validate_plan(state["candidate_plan"], brief, evidence)
+        history = [
+            *state.get("validation_history", []),
+            {"repair_round": state.get("repair_count", 0), **report},
+        ]
+        payload = {
+            "passed": report["passed"],
+            "hard_failure_count": report["hard_failure_count"],
+            "codes": [failure["code"] for failure in report["hard_failures"]],
+        }
+        runtime.finish_node("validate", started, payload)
+        if not report["passed"]:
+            runtime._emit("validation.failed", "validate", payload)
+        return {"validation_report": report, "validation_history": history}
+
+    def repair(state: EditGraphState) -> EditGraphState:
+        round_no = int(state.get("repair_count", 0)) + 1
+        started = runtime.start_node("repair", f"执行编辑修复第 {round_no} 轮")
+        candidate = copy.deepcopy(state["candidate_plan"])
+        candidate["evidence"] = candidate.get("evidence") or []
+        brief = candidate.get("brief") or state["brief"]
+        repaired, actions = repair_plan(candidate, brief, state["validation_report"], [])
+        repaired["evidence_ids"] = [
+            item.get("evidence_id")
+            for day in repaired.get("days") or []
+            for item in day.get("items") or []
+        ]
+        repaired["warnings"] = list(dict.fromkeys([*repaired.get("warnings", []), *actions]))
+        runtime.finish_node(
+            "repair", started, {"repair_round": round_no, "action_count": len(actions)}
+        )
+        return {
+            "candidate_plan": repaired,
+            "repair_count": round_no,
+            "repair_actions": actions,
+        }
+
+    def budget(state: EditGraphState) -> EditGraphState:
+        started = runtime.start_node("budget", "重算编辑后七类预算")
+        candidate = copy.deepcopy(state["candidate_plan"])
+        brief = candidate.get("brief") or state["brief"]
+        candidate["budget"] = calculate_budget(brief, day_items=candidate.get("days") or [])
+        gate = validate_budget_gate(candidate)
+        runtime.finish_node(
+            "budget",
+            started,
+            {
+                "status": candidate["budget"]["status"],
+                "unknown_count": candidate["budget"]["unknown_count"],
+            },
+        )
+        return {"candidate_plan": candidate, "budget_gate": gate}
+
+    def finalize(state: EditGraphState) -> EditGraphState:
+        started = runtime.start_node("finalize", "固化待确认 ChangeProposal")
+        candidate = copy.deepcopy(state["candidate_plan"])
+        report = copy.deepcopy(state["validation_report"])
+        gate = state.get("budget_gate") or {"passed": False}
+        passed = report.get("passed") and gate.get("passed")
+        if not gate.get("passed"):
+            report["passed"] = False
+            report.setdefault("hard_failures", []).extend(gate.get("hard_failures", []))
+        candidate["validation"] = report
+        candidate["diff"] = state.get("diff") or []
+        candidate["warnings"] = list(
+            dict.fromkeys([*candidate.get("warnings", []), *report.get("warnings", [])])
+        )
+        diff = _diff_plans(state["base_plan"], candidate, state.get("normalized_ops") or [])
+        candidate["diff"] = diff
+        terminal = "ready" if passed else "failed"
+        runtime.finish_node(
+            "finalize", started, {"proposal_status": terminal, "diff_count": len(diff)}
+        )
+        return {
+            "candidate_plan": candidate,
+            "diff": diff,
+            "validation_report": report,
+            "terminal_status": terminal,
+            "error_code": None if passed else "hard_constraint_failed",
+            "error_message": None if passed else "编辑候选未通过确定性校验，未生成可确认提案。",
+        }
+
+    def after_edit_apply(state: EditGraphState) -> str:
+        return END if state.get("terminal_status") == "failed" else "validate"
+
+    def after_validate(state: EditGraphState) -> str:
+        report = state.get("validation_report") or {}
+        if report.get("passed"):
+            return "budget"
+        if int(state.get("repair_count", 0)) < 2:
+            return "repair"
+        return END
+
+    graph = StateGraph(EditGraphState)
+    graph.add_node("edit_intake", edit_intake)
+    graph.add_node("context_build", edit_context)
+    graph.add_node("edit_apply", edit_apply)
+    graph.add_node("validate", validate)
+    graph.add_node("repair", repair)
+    graph.add_node("budget", budget)
+    graph.add_node("finalize", finalize)
+    graph.add_edge(START, "edit_intake")
+    graph.add_edge("edit_intake", "context_build")
+    graph.add_edge("context_build", "edit_apply")
+    graph.add_conditional_edges("edit_apply", after_edit_apply, {"validate": "validate", END: END})
+    graph.add_conditional_edges(
+        "validate",
+        after_validate,
+        {"budget": "budget", "repair": "repair", END: END},
+    )
+    graph.add_edge("repair", "validate")
+    graph.add_edge("budget", "finalize")
+    graph.add_edge("finalize", END)
+    try:
+        result = dict(graph.compile().invoke(initial))
+    except Exception as exc:
+        exc.metrics = runtime.finish_metrics()
+        raise
+    metrics = runtime.finish_metrics()
+    result["metrics"] = metrics
+    result.setdefault("provider_info", settings.provider_summary())
+    return result, metrics

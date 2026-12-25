@@ -1,0 +1,48 @@
+{
+  "generated_at": "2026-12-25T00:57:15.277176+00:00",
+  "mode": "demo",
+  "external_api_keys_used": 0,
+  "network_calls": 0,
+  "status": "passed",
+  "checks": [
+    {
+      "step": "ready",
+      "status": "ok",
+      "degraded": true
+    },
+    {
+      "step": "anonymous_auth",
+      "status": "ok",
+      "consent": "not_asked"
+    },
+    {
+      "step": "memory_consent_grant",
+      "status": "ok"
+    },
+    {
+      "step": "plan",
+      "status": "succeeded",
+      "plan_version": 1,
+      "unknown_price_count": 7
+    },
+    {
+      "step": "edit_proposal",
+      "status": "ready",
+      "current_version_unchanged": 1
+    },
+    {
+      "step": "proposal_confirm",
+      "status": "confirmed",
+      "committed_version": 2
+    },
+    {
+      "step": "rag_search",
+      "status": "ok",
+      "result_count": 2
+    },
+    {
+      "step": "session_clear",
+      "status": "completed"
+    }
+  ]
+}

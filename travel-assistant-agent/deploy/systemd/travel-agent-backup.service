@@ -1,0 +1,17 @@
+[Unit]
+Description=Encrypted PostgreSQL backup for travel-assistant-agent
+After=docker.service network-online.target
+Requires=docker.service
+
+[Service]
+Type=oneshot
+User=root
+WorkingDirectory=/opt/travel-assistant-agent
+Environment=HOME=/tmp
+Environment=DOCKER_CONFIG=/tmp/travel-agent-docker
+ExecStart=/opt/travel-assistant-agent/deploy/backup_postgres.sh --env-file /opt/travel-assistant-agent/.env.production --key-file /etc/travel-agent/backup.key --output-dir /var/backups/travel-assistant-agent
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=full
+ReadWritePaths=/var/backups/travel-assistant-agent

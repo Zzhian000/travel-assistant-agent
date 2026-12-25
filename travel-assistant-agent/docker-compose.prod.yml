@@ -1,0 +1,139 @@
+name: travel-assistant-agent-production
+
+x-production-logging: &production-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+x-production-backend: &production-backend
+  APP_MODE: live
+  ENVIRONMENT: production
+  INLINE_WORKER: "false"
+  FORWARDED_ALLOW_IPS: "10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"
+  DATA_DIR: /data
+  PUBLIC_BASE_URL: https://${DOMAIN:?DOMAIN is required}
+  CORS_ORIGINS: https://${DOMAIN:?DOMAIN is required}
+  DATABASE_URL: ""
+  DB_HOST: travel-agent-postgres
+  DB_PORT: "5432"
+  DB_USER: ${POSTGRES_USER:-travel_agent}
+  DB_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+  DB_NAME: ${POSTGRES_DB:-travel_assistant}
+  RAG_PROVIDER: local
+  MAX_RAG_DOCUMENTS: "2000"
+  MAX_RAG_CHUNKS: "20000"
+  MIN_RAG_DOCUMENTS: "1304"
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    networks:
+      default:
+        aliases:
+          - travel-agent-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-travel_agent}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+      POSTGRES_DB: ${POSTGRES_DB:-travel_assistant}
+    command:
+      - postgres
+      - -c
+      - shared_buffers=64MB
+      - -c
+      - max_connections=50
+      - -c
+      - log_min_duration_statement=1000
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    mem_limit: 384m
+    logging: *production-logging
+
+  api:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    restart: unless-stopped
+    env_file:
+      - .env.production
+    environment:
+      <<: *production-backend
+    expose:
+      - "8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health', timeout=3)",
+        ]
+      interval: 15s
+      timeout: 5s
+      retries: 8
+      start_period: 20s
+    mem_limit: 640m
+    logging: *production-logging
+
+  worker:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    command: ["python", "-m", "app.worker"]
+    restart: unless-stopped
+    env_file:
+      - .env.production
+    environment:
+      <<: *production-backend
+    depends_on:
+      postgres:
+        condition: service_healthy
+      api:
+        condition: service_healthy
+    mem_limit: 384m
+    logging: *production-logging
+
+  nginx:
+    image: nginx:1.27-alpine
+    restart: unless-stopped
+    environment:
+      DOMAIN: ${DOMAIN:?DOMAIN is required}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./deploy/nginx/travel-agent.conf.template:/etc/nginx/templates/default.conf.template:ro
+      - ./deploy/letsencrypt:/etc/letsencrypt:ro
+      - ./deploy/certbot-webroot:/var/www/certbot:ro
+    depends_on:
+      api:
+        condition: service_healthy
+    mem_limit: 64m
+    logging: *production-logging
+
+  certbot:
+    image: certbot/certbot:v2.11.0
+    profiles: ["tools"]
+    command: ["renew", "--webroot", "-w", "/var/www/certbot"]
+    volumes:
+      - ./deploy/letsencrypt:/etc/letsencrypt
+      - ./deploy/certbot-webroot:/var/www/certbot
+    mem_limit: 128m
+    logging: *production-logging
+
+volumes:
+  postgres_data:

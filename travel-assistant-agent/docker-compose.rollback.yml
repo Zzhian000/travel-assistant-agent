@@ -1,0 +1,8 @@
+# Optional rollback overlay. Tag the last verified API/worker image first, then:
+#   ROLLBACK_TAG=release-20261225 docker compose ... -f docker-compose.rollback.yml up -d --no-build
+services:
+  api:
+    image: travel-assistant-agent-production-api:${ROLLBACK_TAG:?ROLLBACK_TAG is required}
+
+  worker:
+    image: travel-assistant-agent-production-worker:${ROLLBACK_TAG:?ROLLBACK_TAG is required}

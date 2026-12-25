@@ -1,0 +1,39 @@
+# Local verification, caches, credentials, and internal signing material
+.work/
+.agents/
+skills-lock.json
+
+# Secrets
+.env
+.env.*
+!.env.example
+*.keystore
+*.jks
+keystore.properties
+local.properties
+
+# Python
+**/__pycache__/
+*.py[cod]
+**/.pytest_cache/
+**/.ruff_cache/
+**/.venv/
+**/venv/
+
+# Android / Gradle
+**/.gradle/
+**/.kotlin/
+**/build/
+*.aab
+*.apk
+!03-发布包/*.apk
+
+# Runtime data and logs
+travel-assistant-agent/backend/data/*.db
+travel-assistant-agent/backend/data/*.db-shm
+travel-assistant-agent/backend/data/*.db-wal
+travel-assistant-agent/backend/reports/*.log
+travel-assistant-agent/backend/reports/live-smoke*.json
+travel-assistant-agent/backend/reports/remote-live-smoke.json
+travel-assistant-agent/knowledge/national/raw/
+travel-assistant-agent/knowledge/national/documents.draft.jsonl

@@ -1,0 +1,6766 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Travel Assistant Agent API",
+    "version": "1.0.0",
+    "summary": "Android 匿名旅行规划、版本化编辑、长期记忆与受控 RAG 的 v1 契约。",
+    "description": "本文件是 Android 与 FastAPI 并行开发的机器可读事实源。\n\n- 普通匿名用户接口使用 `Authorization: Bearer <anonymous_access_token>`。\n- 只有 `/auth/anonymous` 不使用用户 Bearer；设备续期可在 `X-Device-Credential` 传服务端签发的设备凭据。\n- `/rag/ingest`、ingestion 查询和下线接口使用独立的 `AdminBearer`，不得放进 Android。\n- 状态变更写接口按各端点要求传 `Idempotency-Key`；同键同请求重放原响应，同键异请求返回 409。\n- 计划确认与恢复使用 `If-Match: \"plan-<version>\"`；版本不匹配返回 412，其他状态冲突返回 409。\n- SSE 的 `id` 是任务内持久 `seq`，SSE 仅作通知；客户端最终以任务、提案和旅行快照对账。\n",
+    "license": {
+      "name": "Project Internal Draft"
+    }
+  },
+  "servers": [
+    {
+      "url": "http://localhost:8000",
+      "description": "本地开发 / demo 默认地址"
+    },
+    {
+      "url": "https://api.example.invalid",
+      "description": "生产占位地址，部署时替换"
+    }
+  ],
+  "tags": [
+    {
+      "name": "Auth",
+      "description": "匿名会话与设备绑定"
+    },
+    {
+      "name": "Planning",
+      "description": "异步首次规划、澄清、取消与 SSE"
+    },
+    {
+      "name": "Trips",
+      "description": "已确认版本、编辑提案、确认/拒绝/恢复"
+    },
+    {
+      "name": "Memories",
+      "description": "匿名设备长期记忆与用户控制"
+    },
+    {
+      "name": "RAG",
+      "description": "受控知识检索与管理员入库"
+    },
+    {
+      "name": "Operations",
+      "description": "无秘密运维探针"
+    }
+  ],
+  "paths": {
+    "/api/v1/auth/anonymous": {
+      "post": {
+        "tags": [
+          "Auth"
+        ],
+        "operationId": "bootstrapAnonymousSession",
+        "summary": "创建或续期匿名设备会话",
+        "description": "首次调用创建新的 `device_scope_id` 与 `session_id`，返回 201。\n已持有有效 `device_credential` 时续期同一作用域，返回 200；无效凭据返回 401。\n设备凭据只在响应中完整返回，服务端只存哈希；Android 必须用 Keystore 保护。\n",
+        "security": [],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
+          {
+            "name": "X-Device-Credential",
+            "in": "header",
+            "required": false,
+            "description": "仅续期时提供；首次初始化省略。",
+            "schema": {
+              "type": "string",
+              "minLength": 32,
+              "maxLength": 256
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AnonymousAuthRequest"
+              },
+              "example": {
+                "installation_id": "7c9e6679-7425-40de-944b-e07fc1f90ae7",
+                "client": {
+                  "platform": "android",
+                  "app_version": "1.0.0",
+                  "build_number": 100
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "已存在有效设备凭据，已续期或再次签发当前 scope 的会话 token。",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnonymousAuthResponse"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "已创建新的匿名设备作用域与会话。",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "Location": {
+                "description": "当前匿名会话资源 URI。",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnonymousAuthResponse"
+                },
+                "example": {
+                  "access_token": "atk_opaque_redacted_0123456789abcdef",
+                  "token_type": "Bearer",
+                  "expires_at": "2026-12-26T04:00:00Z",
+                  "device_credential": "dvc_opaque_redacted_0123456789abcdef",
+                  "session": {
+                    "session_id": "sess_01JFP1Y8Z7Q8N5T6V4M3K2A1B0",
+                    "device_scope_id": "dsc_01JFP1Y8Z7Q8N5T6V4M3K2A1B0",
+                    "status": "active",
+                    "created_at": "2026-12-25T04:00:00Z",
+                    "expires_at": "2026-12-26T04:00:00Z"
+                  },
+                  "memory_consent": {
+                    "status": "not_asked",
+                    "policy_version": "memory-policy-v1",
+                    "categories": {
+                      "episodic": false,
+                      "semantic": false,
+                      "preference": false
+                    },
+                    "updated_at": "2026-12-25T04:00:00Z"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/memories/consent": {
+      "get": {
+        "tags": [
+          "Memories"
+        ],
+        "operationId": "getMemoryConsent",
+        "summary": "查看长期记忆授权",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "当前匿名设备作用域的授权状态与类别开关。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryConsent"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "Memories"
+        ],
+        "operationId": "updateMemoryConsent",
+        "summary": "更新长期记忆授权",
+        "description": "每次类别变化递增 `consent_version` 并使召回缓存失效。撤回授权立即停止召回/写入，\n不自动删除既有记忆；用户可继续查看、暂停、删除或调用全集清除。\n",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MemoryConsentUpdateRequest"
+              },
+              "example": {
+                "policy_version": "memory-policy-v1",
+                "categories": {
+                  "episodic": true,
+                  "semantic": true,
+                  "preference": false
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "更新后的授权状态。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryConsent"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/UnprocessableEntity"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/memories": {
+      "get": {
+        "tags": [
+          "Memories"
+        ],
+        "operationId": "listMemories",
+        "summary": "查看长期记忆",
+        "description": "只返回当前 device scope 的长期记忆（不含工作记忆），包含来源、置信、重要性与有效期。",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "kind",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/LongTermMemoryKind"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/MemoryStatus",
+              "default": "active"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Cursor"
+          },
+          {
+            "$ref": "#/components/parameters/Limit"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "记忆分页与当前授权。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryList"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Memories"
+        ],
+        "operationId": "createMemory",
+        "summary": "用户显式新增长期记忆",
+        "description": "需要相关记忆类别已授权；不接受模型直接调用。标题/摘要须由用户确认。\n精确重复更新来源而不产生重复行；返回新行 201 或等价更新结果 200。\n",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MemoryCreateRequest"
+              },
+              "example": {
+                "kind": "semantic",
+                "namespace": "travel.constraint",
+                "key": "mobility",
+                "value": {
+                  "requires": [
+                    "step_free_access"
+                  ]
+                },
+                "summary": "希望路线和场馆尽量无台阶",
+                "importance": 0.9,
+                "scope_context": {
+                  "applies_to": "future_trips"
+                },
+                "expires_at": "2027-12-25T04:00:00Z"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "命中相同活跃内容，已合并来源且未产生重复行。",
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/MemoryETag"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Memory"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "长期记忆已创建。",
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/MemoryETag"
+              },
+              "Location": {
+                "description": "新记忆资源 URI。",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Memory"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/UnprocessableEntity"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Memories"
+        ],
+        "operationId": "clearMemories",
+        "summary": "清除当前匿名设备作用域的全部长期记忆",
+        "description": "逻辑删除事务提交后立即不可召回，并推进缓存/索引失效水位；后台完成物理清理。\n重复相同幂等键返回同一回执。工作记忆与 trip 数据不由此端点删除；\n全部清除使用会话删除端点。\n",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "confirm",
+            "in": "query",
+            "required": true,
+            "description": "必须为 true，防止误调用。",
+            "schema": {
+              "type": "boolean",
+              "const": true
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "全部长期记忆已逻辑清除并进入物理清理队列。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeletionReceipt"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/memories/{memory_id}": {
+      "patch": {
+        "tags": [
+          "Memories"
+        ],
+        "operationId": "updateMemory",
+        "summary": "编辑或暂停一条长期记忆",
+        "description": "`If-Match: \"mem-<revision>\"` 必填；成功后 revision 加一并返回新 ETag。\n用户编辑后来源改为 `user_edited`、置信度写为 1.0。不可修改设备归属或声称的过期上限。\n",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/MemoryId"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/IfMatchMemory"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MemoryPatchRequest"
+              },
+              "example": {
+                "summary": "路线和场馆都需要无台阶可达",
+                "value": {
+                  "requires": [
+                    "step_free_access"
+                  ]
+                },
+                "importance": 0.95,
+                "status": "active"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "更新后的记忆。",
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/MemoryETag"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Memory"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
+          },
+          "422": {
+            "$ref": "#/components/responses/UnprocessableEntity"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Memories"
+        ],
+        "operationId": "deleteMemory",
+        "summary": "删除一条长期记忆",
+        "description": "逻辑删除事务提交后立即不再可见、不可召回，随后物理清除。重复删除返回 204，\n包括资源已不存在于当前 scope 的幂等删除；跨 scope 的 ID 也返回 204，避免枚举。\n",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/MemoryId"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "记忆已不可见且已进入清理（或无资源可删除）。"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/sessions/{session_id}": {
+      "delete": {
+        "tags": [
+          "Auth"
+        ],
+        "operationId": "deleteAnonymousSession",
+        "summary": "清除匿名会话与整个设备作用域数据",
+        "description": "全量清除边界：立即吊销 token/设备凭据、取消活动任务并使 trips、briefs、tasks、\nevents、proposals、versions、evidence、memories、任务 graph_state（兼容类别名 checkpoints，\n不代表 LangGraph 官方 Checkpointer）、缓存与幂等正文不可访问，\n随后物理删除。响应只在逻辑撤销与删除栅栏事务提交后返回；栅栏会切换/递增 scope 删除 epoch\n并置 scope 不可写。已越过鉴权的在途请求、Worker、research/RAG 分支、缓存或幂等写入若携带\n旧 epoch，在回执后必须回滚/丢弃，不能再提交任何旧 scope 数据。\n`status=pending_cleanup` 只表示后台物理清理队列尚未完成，不表示逻辑栅栏未生效。\n删除授权与普通认证一致：过期、已吊销或已清除的 Bearer 不得重新执行清除。\n已完成删除的受限幂等回执可在授权窗口内重放，不得恢复旧数据或影响当前 scope。\n",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^sess_[A-Za-z0-9_-]+$"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "会话与 device scope 已逻辑清除。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeletionReceipt"
+                },
+                "example": {
+                  "deletion_id": "del_01JFP5C22B7X9M4R6T1K3N8Q0P",
+                  "resource_type": "session_scope",
+                  "resource_id": "sess_01JFP1Y8Z7Q8N5T6V4M3K2A1B0",
+                  "status": "pending_cleanup",
+                  "logically_deleted": true,
+                  "accepted_at": "2026-12-25T04:20:00Z",
+                  "purge_deadline": "2026-12-26T04:20:00Z",
+                  "cleared_categories": [
+                    "sessions",
+                    "trips",
+                    "tasks",
+                    "task_events",
+                    "proposals",
+                    "plan_versions",
+                    "evidence",
+                    "memories",
+                    "checkpoints",
+                    "caches"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/rag/search": {
+      "post": {
+        "tags": [
+          "RAG"
+        ],
+        "operationId": "searchControlledKnowledge",
+        "summary": "检索受控知识库",
+        "description": "这是内部 service/RAG adapter 边界的 HTTP 暴露，用户 Bearer 可调用受限检索，但不能入库或修改知识。\n结果必须带引用、版本、来源类和有效期。实时天气/票价/开放状态不由静态 RAG 返回为事实；\n该接口只返回知识片段及缺口，LangGraph 由独立实时 tool port 处理时间敏感事实。\n时效识别采用中英文同义词与 fail-closed，覆盖“会下雪吗 / 需要买票吗 / is the museum open”\n及 weather/snow/ticket/price/open/closed/inventory 等表达；命中或无法确定时返回\n`time_sensitive_fact_status=unavailable` 与 `degraded=true`，不得标成 `not_time_sensitive`。\nRAGFlow 不可用且允许 fallback 时可返回 `degraded=true` 的本地结果；无覆盖不补造。\n若显式选择 ragflow 但配置不完整，回退本地时必须同样返回 `degraded=true` 与\n`fallback_from=ragflow`；未启用的 provider 不得伪装为正常本地模式。\n",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RagSearchRequest"
+              },
+              "example": {
+                "query": "上海博物馆一般参观规则和闭馆提示",
+                "filters": {
+                  "city_codes": [
+                    "CN-310100"
+                  ],
+                  "categories": [
+                    "museum",
+                    "policy"
+                  ],
+                  "language": "zh-CN"
+                },
+                "top_k": 5,
+                "allow_fallback": true,
+                "rerank": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "受控知识片段与覆盖说明。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RagSearchResponse"
+                },
+                "example": {
+                  "retrieval_id": "ret_01JFP6D43K2M7V9P1Q5R8S0T3U",
+                  "retrieval_mode": "local_seed",
+                  "provider": "local_bm25",
+                  "degraded": true,
+                  "fallback_from": null,
+                  "index_version": "seed-2026-12-01",
+                  "results": [
+                    {
+                      "chunk_id": "chk_seed_shmuseum_01",
+                      "document_id": "doc_seed_shmuseum",
+                      "document_version": 1,
+                      "title": "上海博物馆参观提示（演示种子）",
+                      "text": "这是受控演示摘要；预约与临时闭馆必须以场馆实时公告为准。",
+                      "snippet": "预约与临时闭馆必须以场馆实时公告为准。",
+                      "score": 0.91,
+                      "source_class": "seed_demo",
+                      "authority": "seed",
+                      "source_uri": null,
+                      "license": "project-seed-v1",
+                      "retrieved_at": "2026-12-25T04:30:00Z",
+                      "valid_until": "2027-03-31T23:59:59Z",
+                      "freshness": "static_reference"
+                    }
+                  ],
+                  "coverage_note": "演示种子仅用于静态背景，不包含实时开放状态。",
+                  "time_sensitive_fact_status": "unavailable",
+                  "latency_ms": 12
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/rag/ingest": {
+      "post": {
+        "tags": [
+          "RAG"
+        ],
+        "operationId": "ingestControlledKnowledge",
+        "summary": "管理员提交受控知识文档",
+        "description": "只允许部署侧管理员 token；Android 不得持有或调用。服务端校验许可、来源、审核字段，\n创建不可变文档版本并异步解析/分块/建索引。相同 document_id+checksum 幂等，\n同 document_id 的新版本经影子索引与抽样检查后发布，旧检索缓存按 index_version 失效。\n",
+        "security": [
+          {
+            "adminBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RagIngestRequest"
+              },
+              "example": {
+                "manifest_version": "sh-knowledge-2026-12",
+                "documents": [
+                  {
+                    "document_id": "doc_shmuseum",
+                    "title": "上海博物馆参观规则",
+                    "language": "zh-CN",
+                    "source_class": "official",
+                    "source_uri": "https://example.invalid/official/sh-museum",
+                    "license": "official-public-notice",
+                    "publisher": "上海博物馆",
+                    "authority": "official",
+                    "retrieved_at": "2026-12-25T03:00:00Z",
+                    "valid_until": "2027-03-31T23:59:59Z",
+                    "city_codes": [
+                      "CN-310100"
+                    ],
+                    "categories": [
+                      "museum",
+                      "policy"
+                    ],
+                    "entity_ids": [
+                      "poi_sh_museum"
+                    ],
+                    "review_status": "approved",
+                    "checksum": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                    "content_text": "参观前请查看场馆官方预约和开放公告。本文为审核后的规则摘要。"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "入库任务已接受，尚未对外可检索；需后续状态完成发布。",
+            "headers": {
+              "Location": {
+                "description": "入库任务状态 URI。",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RagIngestionAccepted"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "description": "文档文本或总请求体超过部署上限。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "$ref": "#/components/responses/UnprocessableEntity"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/rag/ingestions/{ingestion_id}": {
+      "get": {
+        "tags": [
+          "RAG"
+        ],
+        "operationId": "getKnowledgeIngestion",
+        "summary": "管理员查询入库/发布状态",
+        "security": [
+          {
+            "adminBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "ingestion_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^ing_[A-Za-z0-9_-]+$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "入库状态与已发布版本摘要。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RagIngestionStatus"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/rag/documents/{document_id}/versions/{document_version}/retire": {
+      "post": {
+        "tags": [
+          "RAG"
+        ],
+        "operationId": "retireKnowledgeDocumentVersion",
+        "summary": "管理员下线一个受控文档版本",
+        "description": "逻辑下线后新检索立即不能命中；缓存按 index_version 失效；历史证据快照保留生成时引用并标来源已下线。",
+        "security": [
+          {
+            "adminBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "document_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          },
+          {
+            "name": "document_version",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RagRetireRequest"
+              },
+              "example": {
+                "reason": "官方政策更新",
+                "effective_at": "2026-12-25T05:00:00Z"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "下线生效并已推进索引版本。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RagRetireReceipt"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/health": {
+      "get": {
+        "tags": [
+          "Operations"
+        ],
+        "operationId": "getHealth",
+        "summary": "存活探针",
+        "description": "只证明 API 进程可响应，不检查外部 provider，不要求数据库或 Key。响应无秘密。",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "API 进程存活。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HealthResponse"
+                },
+                "example": {
+                  "status": "ok",
+                  "service": "travel-assistant-api",
+                  "version": "1.0.0",
+                  "checked_at": "2026-12-25T04:00:00Z"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/ready": {
+      "get": {
+        "tags": [
+          "Operations"
+        ],
+        "operationId": "getReadiness",
+        "summary": "就绪探针",
+        "description": "检查权威数据库、迁移、Worker 可见性、本地知识基线和当前 `APP_MODE` 必需能力。\n`demo` 无外部 Key 且本地依赖正常时返回 200，并标 `mode=demo`、`degraded=true`。\n`live` 缺必需 provider 返回 503；可选 provider 不可用可保持 200 并列 capability。\n只返回状态/错误码/延迟，不返回密钥、内部 URL 或原始错误。\n",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "服务可接收其当前模式支持的主流程请求。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReadyResponse"
+                },
+                "example": {
+                  "status": "ready",
+                  "mode": "demo",
+                  "degraded": true,
+                  "version": "1.0.0",
+                  "checked_at": "2026-12-25T04:00:00Z",
+                  "checks": {
+                    "database": {
+                      "status": "ok",
+                      "latency_ms": 3
+                    },
+                    "migrations": {
+                      "status": "ok"
+                    },
+                    "worker": {
+                      "status": "ok"
+                    },
+                    "memory": {
+                      "status": "ok"
+                    },
+                    "rag_local": {
+                      "status": "ok",
+                      "latency_ms": 5
+                    },
+                    "llm": {
+                      "status": "mock",
+                      "required": false
+                    },
+                    "maps": {
+                      "status": "seed_demo",
+                      "required": false
+                    },
+                    "weather": {
+                      "status": "seed_demo",
+                      "required": false
+                    }
+                  },
+                  "capabilities": {
+                    "real_time_facts": false,
+                    "memory": true,
+                    "rag_provider": "local_seed"
+                  }
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "当前模式必需依赖未就绪；按统一错误信封返回，脱敏检查结果放在 `error.details`。",
+            "headers": {
+              "Retry-After": {
+                "$ref": "#/components/headers/RetryAfter"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "PROVIDER_UNAVAILABLE",
+                    "message": "Live mode is not ready because required providers are missing.",
+                    "user_message_key": "error.provider.unavailable",
+                    "retryable": true,
+                    "trace_id": "trace_01JFP7R00A1",
+                    "details": {
+                      "mode": "live",
+                      "degraded": false,
+                      "version": "1.0.0",
+                      "checked_at": "2026-12-25T04:00:00Z",
+                      "checks": {
+                        "database": {
+                          "status": "ok",
+                          "latency_ms": 4
+                        },
+                        "migrations": {
+                          "status": "ok"
+                        },
+                        "memory": {
+                          "status": "ok",
+                          "code": "MEMORY_STORAGE_READY",
+                          "required": true
+                        },
+                        "worker": {
+                          "status": "ok",
+                          "code": "INLINE_WORKER_READY",
+                          "required": true
+                        },
+                        "rag_local": {
+                          "status": "degraded",
+                          "code": "LOCAL_BM25",
+                          "required": true
+                        },
+                        "rag": {
+                          "status": "degraded",
+                          "code": "LOCAL_BM25",
+                          "required": true
+                        },
+                        "llm": {
+                          "status": "error",
+                          "code": "PROVIDER_UNAVAILABLE",
+                          "required": true
+                        },
+                        "maps": {
+                          "status": "error",
+                          "code": "PROVIDER_UNAVAILABLE",
+                          "required": true
+                        },
+                        "weather": {
+                          "status": "error",
+                          "code": "PROVIDER_UNAVAILABLE",
+                          "required": true
+                        }
+                      },
+                      "capabilities": {
+                        "real_time_facts": true,
+                        "memory": true,
+                        "rag_provider": "local",
+                        "missing_providers": [
+                          "llm",
+                          "maps",
+                          "weather"
+                        ]
+                      },
+                      "retry_after_seconds": 30
+                    },
+                    "field_errors": []
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/trips/plan": {
+      "post": {
+        "tags": [
+          "Planning"
+        ],
+        "operationId": "createTripPlanTask",
+        "summary": "创建首次规划异步任务",
+        "description": "服务端先创建/复用 trip，再创建 `initial_plan` task 和首个 `task.queued` 事件。\n业务字段缺失不在此处报 422，而由任务进入 `awaiting_input` 并发澄清事件。\n结构、枚举或跨字段格式非法才返回 422。`brief` 与 `raw_text` 至少提供一个。\n重试失败任务时传 `retry_of_task_id`；同一 trip 已有活动任务返回 409。\n",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TripPlanCreateRequest"
+              },
+              "examples": {
+                "form": {
+                  "summary": "完整结构化表单",
+                  "value": {
+                    "input_mode": "form",
+                    "brief": {
+                      "destinations": [
+                        {
+                          "city_code": "CN-310100",
+                          "name": "上海"
+                        }
+                      ],
+                      "start_date": "2026-10-01",
+                      "end_date": "2026-10-04",
+                      "traveler_count": 2,
+                      "budget": {
+                        "amount_minor": 500000,
+                        "currency": "CNY",
+                        "basis": "total",
+                        "includes": [
+                          "intercity_transport",
+                          "local_transport",
+                          "accommodation",
+                          "meals",
+                          "tickets_activities"
+                        ]
+                      },
+                      "preferences": [
+                        "citywalk",
+                        "local_food"
+                      ],
+                      "pace": "moderate",
+                      "must_visit": [
+                        {
+                          "name": "上海博物馆"
+                        }
+                      ],
+                      "avoid": [
+                        "shopping_mall_only"
+                      ]
+                    }
+                  }
+                },
+                "natural_language": {
+                  "summary": "自然语言 + 部分结构化字段，待任务澄清",
+                  "value": {
+                    "input_mode": "natural_language",
+                    "raw_text": "国庆想和朋友去上海玩三天，预算五千，坐地铁为主。",
+                    "brief": {
+                      "destinations": [
+                        {
+                          "name": "上海"
+                        }
+                      ],
+                      "start_date": "2026-10-01",
+                      "end_date": "2026-10-04"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "任务已持久接受；从 `status_url` 与 `events_url` 开始跟踪。",
+            "headers": {
+              "Location": {
+                "description": "任务状态资源 URI。",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Idempotent-Replayed": {
+                "description": "是否为原请求的安全重放；`true` 时响应体与首次成功响应一致。",
+                "schema": {
+                  "type": "boolean"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskAccepted"
+                },
+                "example": {
+                  "task_id": "task_01JFP2A43F9J4X7B2M6C8R5T1D",
+                  "trip_id": "trip_01JFP2A43E5N6Y9D0C7Q4K2H8A",
+                  "proposal_id": null,
+                  "kind": "initial_plan",
+                  "status": "queued",
+                  "status_url": "/api/v1/tasks/task_01JFP2A43F9J4X7B2M6C8R5T1D",
+                  "events_url": "/api/v1/tasks/task_01JFP2A43F9J4X7B2M6C8R5T1D/events",
+                  "created_at": "2026-12-25T04:01:00Z"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/UnprocessableEntity"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/tasks/{task_id}": {
+      "get": {
+        "tags": [
+          "Planning"
+        ],
+        "operationId": "getTask",
+        "summary": "查询任务快照",
+        "description": "返回服务端权威任务快照、真实阶段、澄清中断、终态错误与 `last_event_seq`。\n冷启动、SSE 缺号和终态对账都必须调用本接口；不返回模型内部推理或系统提示词。\n",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TaskId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "当前任务快照。",
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/TaskETag"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskSnapshot"
+                },
+                "example": {
+                  "task_id": "task_01JFP2A43F9J4X7B2M6C8R5T1D",
+                  "trip_id": "trip_01JFP2A43E5N6Y9D0C7Q4K2H8A",
+                  "proposal_id": null,
+                  "kind": "initial_plan",
+                  "status": "awaiting_input",
+                  "status_version": 3,
+                  "current_stage": "clarify",
+                  "completed_stages": [
+                    "normalize_input",
+                    "load_context"
+                  ],
+                  "pending_interrupt": {
+                    "interrupt_id": "intr_01JFP2B00N5P2D3A6R8V1K4C7",
+                    "created_at": "2026-12-25T04:01:04Z",
+                    "expires_at": "2026-12-25T04:31:04Z",
+                    "allow_skip": false,
+                    "questions": [
+                      {
+                        "question_id": "q_traveler_count",
+                        "type": "integer",
+                        "prompt_key": "clarify.traveler_count",
+                        "required": true,
+                        "min": 1,
+                        "max": 20
+                      }
+                    ]
+                  },
+                  "resource_refs": [],
+                  "error": null,
+                  "last_event_seq": 7,
+                  "attempt": 1,
+                  "degraded": false,
+                  "mode": "demo",
+                  "created_at": "2026-12-25T04:01:00Z",
+                  "started_at": "2026-12-25T04:01:01Z",
+                  "finished_at": null
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/tasks/{task_id}/events": {
+      "get": {
+        "tags": [
+          "Planning"
+        ],
+        "operationId": "streamTaskEvents",
+        "summary": "订阅/重放任务 SSE 事件",
+        "description": "返回 `text/event-stream`。每个事件包含 `id: <seq>`、`event: <type>` 与一行 JSON 信封。\n优先读取 `Last-Event-ID`；无该头时可用 `after_seq`（默认 0，不返回该序号及以前）。\n若同时提供且两者不一致返回 400。无新事件时每 15 秒发送注释心跳 `: heartbeat <timestamp>`。\n\n任务事件流终态：首次规划为 `plan.completed` 或 `plan.failed`；编辑为\n`proposal.ready` 或 `proposal.failed`；两者均可 `task.cancelled`/`task.expired`。\n编辑任务取消必须在同一终态事务内将 generating proposal 置为 `cancelled`\n并释放 trip 的活动任务/提案约束，不能遗留永不过期的 generating 记录。\n终态后关闭连接且不向该 task 流再追加业务事件。确认/拒绝是之后的领域动作，\n通过对应 HTTP 响应与最新 proposal/trip 快照同步，不追加到已终态的生成任务流。\n\n客户端发现缺号、未知事件或与快照矛盾时应重拉任务/旅行并续传，不能按时间戳重排。\n",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TaskId"
+          },
+          {
+            "name": "Last-Event-ID",
+            "in": "header",
+            "required": false,
+            "description": "上次已确认处理的任务内事件 `seq`；标准 SSE 重连头。",
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "after_seq",
+            "in": "query",
+            "required": false,
+            "description": "仅当没有 `Last-Event-ID` 时使用的排他游标。",
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0
+            }
+          },
+          {
+            "name": "once",
+            "in": "query",
+            "required": false,
+            "description": "仅测试/对账使用；`true` 时重放到当前末尾后关闭，不追尾。",
+            "schema": {
+              "type": "boolean",
+              "default": false
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "SSE 事件流；连接在任务终态或客户端取消时关闭。",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoCache"
+              },
+              "X-Accel-Buffering": {
+                "description": "网关应关闭缓冲以转发增量事件。",
+                "schema": {
+                  "type": "string",
+                  "const": "no"
+                }
+              }
+            },
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                },
+                "x-event-envelope-schema": "#/components/schemas/SseEventEnvelope",
+                "x-event-types": [
+                  "task.queued",
+                  "task.started",
+                  "node.started",
+                  "node.finished",
+                  "clarify.required",
+                  "validation.failed",
+                  "plan.updated",
+                  "proposal.ready",
+                  "plan.completed",
+                  "plan.failed",
+                  "proposal.failed",
+                  "task.cancelled",
+                  "task.expired"
+                ],
+                "example": "id: 6\nevent: node.started\ndata: {\"task_id\":\"task_01JFP2A43F9J4X7B2M6C8R5T1D\",\"seq\":6,\"event\":\"node.started\",\"node\":\"validate\",\"ts\":\"2026-12-25T04:01:06Z\",\"payload\":{\"stage\":\"validate\",\"label_key\":\"stage.validate\"},\"trace_id\":\"trace_01JFP2C3Q8\",\"attempt\":1}\n\nid: 7\nevent: plan.completed\ndata: {\"task_id\":\"task_01JFP2A43F9J4X7B2M6C8R5T1D\",\"seq\":7,\"event\":\"plan.completed\",\"node\":\"finalize\",\"ts\":\"2026-12-25T04:01:09Z\",\"payload\":{\"plan_version\":1,\"plan_url\":\"/api/v1/trips/trip_01JFP2A43E5N6Y9D0C7Q4K2H8A\",\"warning_count\":1,\"degraded\":true},\"trace_id\":\"trace_01JFP2C3Q8\",\"attempt\":1}\n\n: heartbeat 2026-12-25T04:01:24Z\n"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/tasks/{task_id}/clarify": {
+      "post": {
+        "tags": [
+          "Planning"
+        ],
+        "operationId": "answerTaskClarification",
+        "summary": "回答任务澄清并恢复同一任务",
+        "description": "仅 `awaiting_input` 且 `interrupt_id` 匹配时接受。成功后任务返回 queued/running，\n复用原 `task_id` 与 `thread_id`。相同 `answer_id`/相同内容安全幂等；\n不同 answer 再次提交或任务已继续时返回 409。等待超时返回 409 `CLARIFY_EXPIRED`。\n",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TaskId"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ClarificationSubmitRequest"
+              },
+              "example": {
+                "interrupt_id": "intr_01JFP2B00N5P2D3A6R8V1K4C7",
+                "answer_id": "9faf26db-7f59-4c70-b6f6-9e60caf0ea31",
+                "answers": [
+                  {
+                    "question_id": "q_traveler_count",
+                    "choice_ids": [],
+                    "text": "2",
+                    "skipped": false
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "澄清已持久接受，任务将在同一 task/thread 恢复。",
+            "headers": {
+              "Location": {
+                "description": "同一任务状态资源 URI。",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskAccepted"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/UnprocessableEntity"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/tasks/{task_id}/cancel": {
+      "post": {
+        "tags": [
+          "Planning"
+        ],
+        "operationId": "cancelTask",
+        "summary": "请求协作式取消任务",
+        "description": "仅 `queued/running/awaiting_input` 可接受，返回 202；202 不表示立即进入终态。\n重复相同取消请求安全幂等。任务已终结返回 409 `TASK_NOT_CANCELLABLE` 并附当前快照；\n取消与完成竞争时以数据库先提交的终态为准，已提交版本不回滚。\n",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TaskId"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "取消意图已持久记录；继续观察任务快照/SSE 至终态。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CancelTaskAccepted"
+                },
+                "example": {
+                  "task_id": "task_01JFP2A43F9J4X7B2M6C8R5T1D",
+                  "status": "running",
+                  "cancel_requested_at": "2026-12-25T04:02:00Z",
+                  "status_url": "/api/v1/tasks/task_01JFP2A43F9J4X7B2M6C8R5T1D",
+                  "events_url": "/api/v1/tasks/task_01JFP2A43F9J4X7B2M6C8R5T1D/events"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/trips/{trip_id}": {
+      "get": {
+        "tags": [
+          "Trips"
+        ],
+        "operationId": "getTrip",
+        "summary": "获取当前或指定历史版本的旅行快照",
+        "description": "无 `version` 时返回 current 已确认版本；传 `version` 时只读返回该不可变版本。\n未确认提案、任务草稿和 SSE 文本永远不会成为此接口的 current 版本。\n`ETag` 固定为 `\"plan-<version>\"`；无已确认版本时返回 `plan_version=null` 与 `ETag: \"plan-0\"`。\n",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TripId"
+          },
+          {
+            "name": "version",
+            "in": "query",
+            "required": false,
+            "description": "省略时取 current；指定时为稳定历史快照。",
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          {
+            "name": "If-None-Match",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^\"plan-(0|[1-9][0-9]*)\"$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "旅行摘要与指定/当前已确认版本。",
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/PlanETag"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TripSnapshot"
+                },
+                "example": {
+                  "trip_id": "trip_01JFP2A43E5N6Y9D0C7Q4K2H8A",
+                  "status": "active",
+                  "current_plan_version": 1,
+                  "etag": "\"plan-1\"",
+                  "brief": {
+                    "destinations": [
+                      {
+                        "city_code": "CN-310100",
+                        "name": "上海",
+                        "country_code": "CN",
+                        "timezone": "Asia/Shanghai"
+                      }
+                    ],
+                    "start_date": "2026-10-01",
+                    "end_date": "2026-10-04",
+                    "traveler_count": 2,
+                    "budget": {
+                      "amount_minor": 500000,
+                      "currency": "CNY",
+                      "basis": "total",
+                      "includes": [
+                        "intercity_transport",
+                        "local_transport",
+                        "accommodation",
+                        "meals",
+                        "tickets_activities"
+                      ]
+                    },
+                    "preferences": [
+                      "citywalk",
+                      "local_food"
+                    ],
+                    "pace": "moderate",
+                    "transport_modes": [
+                      "metro",
+                      "walking"
+                    ],
+                    "accommodation": null,
+                    "must_visit": [
+                      {
+                        "name": "上海博物馆"
+                      }
+                    ],
+                    "avoid": [
+                      "shopping_mall_only"
+                    ],
+                    "locked_items": [],
+                    "accessibility": [],
+                    "dietary": [],
+                    "normalized_at": "2026-12-25T04:01:00Z"
+                  },
+                  "plan": {
+                    "plan_version": 1,
+                    "trip_id": "trip_01JFP2A43E5N6Y9D0C7Q4K2H8A",
+                    "brief_version": 1,
+                    "title": "上海三日城市漫游",
+                    "days": [],
+                    "budget_summary": {
+                      "currency": "CNY",
+                      "budget_amount_minor": 500000,
+                      "budget_basis": "total",
+                      "total_known_minor": 362000,
+                      "unknown_count": 1,
+                      "budget_gap_minor": 138000,
+                      "within_budget": null,
+                      "lines": [
+                        {
+                          "category": "intercity_transport",
+                          "amount_min_minor": 60000,
+                          "amount_max_minor": 60000,
+                          "currency": "CNY",
+                          "price_status": "estimated",
+                          "evidence_ids": [],
+                          "unknown_reason": "用户未提供出发地"
+                        },
+                        {
+                          "category": "local_transport",
+                          "amount_min_minor": 12000,
+                          "amount_max_minor": 18000,
+                          "currency": "CNY",
+                          "price_status": "estimated",
+                          "evidence_ids": [],
+                          "unknown_reason": null
+                        },
+                        {
+                          "category": "accommodation",
+                          "amount_min_minor": 180000,
+                          "amount_max_minor": 240000,
+                          "currency": "CNY",
+                          "price_status": "estimated",
+                          "evidence_ids": [],
+                          "unknown_reason": null
+                        },
+                        {
+                          "category": "meals",
+                          "amount_min_minor": 80000,
+                          "amount_max_minor": 100000,
+                          "currency": "CNY",
+                          "price_status": "estimated",
+                          "evidence_ids": [],
+                          "unknown_reason": null
+                        },
+                        {
+                          "category": "tickets_activities",
+                          "amount_min_minor": 0,
+                          "amount_max_minor": 0,
+                          "currency": "CNY",
+                          "price_status": "estimated",
+                          "evidence_ids": [],
+                          "unknown_reason": null
+                        },
+                        {
+                          "category": "other",
+                          "amount_min_minor": 30000,
+                          "amount_max_minor": 40000,
+                          "currency": "CNY",
+                          "price_status": "estimated",
+                          "evidence_ids": [],
+                          "unknown_reason": null
+                        },
+                        {
+                          "category": "contingency",
+                          "amount_min_minor": null,
+                          "amount_max_minor": null,
+                          "currency": "CNY",
+                          "price_status": "unknown",
+                          "evidence_ids": [],
+                          "unknown_reason": "需要用户选择机动金比例"
+                        }
+                      ]
+                    },
+                    "evidence_refs": [
+                      "ev_01JFP2E4D1"
+                    ],
+                    "warnings": [],
+                    "validation_summary": {
+                      "hard_constraints_passed": true,
+                      "repair_count": 0,
+                      "validated_at": "2026-12-25T04:01:09Z"
+                    },
+                    "source_kind": "initial_task",
+                    "source_task_id": "task_01JFP2A43F9J4X7B2M6C8R5T1D",
+                    "source_proposal_id": null,
+                    "restored_from": null,
+                    "created_at": "2026-12-25T04:01:09Z"
+                  },
+                  "evidence": [],
+                  "active_proposal": null,
+                  "mode": "demo",
+                  "degraded": true,
+                  "updated_at": "2026-12-25T04:01:09Z"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "与 `If-None-Match` 中 ETag 一致，无响应体。"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/trips/{trip_id}/versions": {
+      "get": {
+        "tags": [
+          "Trips"
+        ],
+        "operationId": "listTripVersions",
+        "summary": "列出不可变计划版本",
+        "description": "按 version 降序返回摘要，不包含完整大快照；完整快照通过 `GET /trips/{trip_id}?version=N` 获取。",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TripId"
+          },
+          {
+            "$ref": "#/components/parameters/Cursor"
+          },
+          {
+            "$ref": "#/components/parameters/Limit"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "版本摘要分页。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VersionList"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/trips/{trip_id}/edit-proposals": {
+      "post": {
+        "tags": [
+          "Trips"
+        ],
+        "operationId": "createEditProposalTask",
+        "summary": "创建异步编辑提案任务",
+        "description": "`instruction` 与 `ops` 至少提供一个。服务端以 `base_version` 复制已确认快照并创建\n`proposal=generating` 与 `edit_proposal` task。同一 trip 有活动任务返回 409；\n接受新请求时，旧 `ready` 提案原子置 `superseded`。任务成功只得到 ready 提案，不改变当前版本。\n",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TripId"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EditProposalCreateRequest"
+              },
+              "example": {
+                "base_version": 1,
+                "instruction": "把第二天下午改成室内活动，其他安排尽量不动。",
+                "ops": []
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "编辑提案生成任务已接受。",
+            "headers": {
+              "Location": {
+                "description": "生成任务资源 URI。",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskAccepted"
+                },
+                "example": {
+                  "task_id": "task_01JFP4B81Y5E3Q7P9K2M6D0S4C",
+                  "trip_id": "trip_01JFP2A43E5N6Y9D0C7Q4K2H8A",
+                  "proposal_id": "prop_01JFP4B81Z7R2C8H5N3V0K6D9M",
+                  "kind": "edit_proposal",
+                  "status": "queued",
+                  "status_url": "/api/v1/tasks/task_01JFP4B81Y5E3Q7P9K2M6D0S4C",
+                  "events_url": "/api/v1/tasks/task_01JFP4B81Y5E3Q7P9K2M6D0S4C/events",
+                  "created_at": "2026-12-25T04:10:00Z"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
+          },
+          "422": {
+            "$ref": "#/components/responses/UnprocessableEntity"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/trips/{trip_id}/edit-proposals/{proposal_id}": {
+      "get": {
+        "tags": [
+          "Trips"
+        ],
+        "operationId": "getEditProposal",
+        "summary": "获取编辑提案、候选和 diff",
+        "description": "ready 时返回完整候选、结构化 diff、预算差、锁定检查和校验报告；其他状态仍可查询终态/失败详情。\n候选响应永不更新 current 版本。\n",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TripId"
+          },
+          {
+            "$ref": "#/components/parameters/ProposalId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "提案快照。",
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ProposalETag"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EditProposal"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/trips/{trip_id}/edit-proposals/{proposal_id}/confirm": {
+      "post": {
+        "tags": [
+          "Trips"
+        ],
+        "operationId": "confirmEditProposal",
+        "summary": "确认提案并原子创建新版本",
+        "description": "不调用模型。`If-Match` 必须等于当前 `\"plan-<n>\"` 且与请求体\n`expected_current_plan_version` 一致。事务内原子写 vN+1、更新 current、置提案\nconfirmed 并追加领域审计事件；任务事件流不再追加（生成任务早已终态）。\n\n版本不匹配：412 `PLAN_VERSION_CONFLICT`，带 latest_version、latest_trip 和可选 diff。\n提案非 ready/已过期/被替代：409 对应稳定错误码。相同幂等键和请求重放返回原结果。\n",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TripId"
+          },
+          {
+            "$ref": "#/components/parameters/ProposalId"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/IfMatchPlan"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfirmProposalRequest"
+              },
+              "example": {
+                "expected_current_plan_version": 1,
+                "reason": "用户确认应用该调整"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "提案已确认，新版本已提交。",
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/PlanETag"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProposalCommitResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
+          },
+          "422": {
+            "$ref": "#/components/responses/UnprocessableEntity"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/trips/{trip_id}/edit-proposals/{proposal_id}/reject": {
+      "post": {
+        "tags": [
+          "Trips"
+        ],
+        "operationId": "rejectEditProposal",
+        "summary": "拒绝编辑提案",
+        "description": "只把 ready/generating 的提案置为 rejected，不改变当前版本且不调用模型。\n重复相同拒绝返回原终态；已 confirmed 返回 409。请求体重放需相同。\n",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TripId"
+          },
+          {
+            "$ref": "#/components/parameters/ProposalId"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RejectProposalRequest"
+              },
+              "example": {
+                "reason": "不想改变已确认安排"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "提案处于 rejected 终态。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EditProposal"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/UnprocessableEntity"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/trips/{trip_id}/versions/{version}/restore": {
+      "post": {
+        "tags": [
+          "Trips"
+        ],
+        "operationId": "restoreTripVersion",
+        "summary": "恢复历史版本为新的线性版本",
+        "description": "不原地移动 current，也不删除历史。以目标版本的不可变快照创建新的 `current+1` 版本，\n记录 `restored_from=<version>`、原因、时间和幂等来源。恢复当前版本内容返回 409 `RESTORE_NOOP`。\n`If-Match` 与请求体当前版本必须一致；不调用模型或 RAG。\n",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TripId"
+          },
+          {
+            "name": "version",
+            "in": "path",
+            "required": true,
+            "description": "要恢复的不可变历史版本。",
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/IfMatchPlan"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RestoreVersionRequest"
+              },
+              "example": {
+                "expected_current_plan_version": 3,
+                "reason": "撤回刚才的调整"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "已创建新的恢复版本。",
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/PlanETag"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RestoreVersionResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
+          },
+          "422": {
+            "$ref": "#/components/responses/UnprocessableEntity"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "bearerAuth": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "opaque-anonymous-session-token",
+        "description": "匿名会话 access token；服务端推导 session/device scope 并校验对象归属。"
+      },
+      "adminBearer": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "opaque-service-token",
+        "description": "仅 RAG 管理端使用的独立服务端管理员 token；不得嵌入 Android。"
+      }
+    },
+    "parameters": {
+      "IdempotencyKey": {
+        "name": "Idempotency-Key",
+        "in": "header",
+        "required": true,
+        "description": "16–128 字符高熵键。作用域为 device scope + method + route template + key，至少保留 24 小时。",
+        "schema": {
+          "type": "string",
+          "minLength": 16,
+          "maxLength": 128,
+          "pattern": "^[A-Za-z0-9._~:-]+$"
+        }
+      },
+      "IfMatchPlan": {
+        "name": "If-Match",
+        "in": "header",
+        "required": true,
+        "description": "当前计划的强 ETag，格式必须为 `\"plan-<version>\"`。",
+        "schema": {
+          "type": "string",
+          "pattern": "^\"plan-[1-9][0-9]*\"$"
+        }
+      },
+      "IfMatchMemory": {
+        "name": "If-Match",
+        "in": "header",
+        "required": true,
+        "description": "记忆的强 ETag，格式必须为 `\"mem-<revision>\"`。",
+        "schema": {
+          "type": "string",
+          "pattern": "^\"mem-[1-9][0-9]*\"$"
+        }
+      },
+      "TaskId": {
+        "name": "task_id",
+        "in": "path",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "pattern": "^task_[A-Za-z0-9_-]+$"
+        }
+      },
+      "TripId": {
+        "name": "trip_id",
+        "in": "path",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "pattern": "^trip_[A-Za-z0-9_-]+$"
+        }
+      },
+      "ProposalId": {
+        "name": "proposal_id",
+        "in": "path",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "pattern": "^prop_[A-Za-z0-9_-]+$"
+        }
+      },
+      "MemoryId": {
+        "name": "memory_id",
+        "in": "path",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "pattern": "^mem_[A-Za-z0-9_-]+$"
+        }
+      },
+      "Cursor": {
+        "name": "cursor",
+        "in": "query",
+        "required": false,
+        "description": "不透明分页游标，来自上一页 `next_cursor`。",
+        "schema": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        }
+      },
+      "Limit": {
+        "name": "limit",
+        "in": "query",
+        "required": false,
+        "schema": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100,
+          "default": 20
+        }
+      }
+    },
+    "headers": {
+      "NoStore": {
+        "description": "认证/私有响应禁止缓存。",
+        "schema": {
+          "type": "string",
+          "const": "no-store"
+        }
+      },
+      "NoCache": {
+        "description": "SSE 响应禁止代理/客户端缓存。",
+        "schema": {
+          "type": "string",
+          "const": "no-cache"
+        }
+      },
+      "RetryAfter": {
+        "description": "建议重试等待秒数。",
+        "schema": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "PlanETag": {
+        "description": "当前/所请求计划版本的强版本 ETag。",
+        "schema": {
+          "type": "string",
+          "pattern": "^\"plan-(0|[1-9][0-9]*)\"$"
+        }
+      },
+      "ProposalETag": {
+        "description": "提案快照版本 ETag。",
+        "schema": {
+          "type": "string",
+          "pattern": "^\"prop-[1-9][0-9]*\"$"
+        }
+      },
+      "MemoryETag": {
+        "description": "记忆 revision ETag。",
+        "schema": {
+          "type": "string",
+          "pattern": "^\"mem-[1-9][0-9]*\"$"
+        }
+      },
+      "TaskETag": {
+        "description": "任务状态版本 ETag。",
+        "schema": {
+          "type": "string",
+          "pattern": "^\"task-[1-9][0-9]*\"$"
+        }
+      },
+      "WWWAuthenticate": {
+        "description": "Bearer 认证质询；不泄露 token 是否存在于另一 scope。",
+        "schema": {
+          "type": "string",
+          "example": "Bearer realm=\"travel-assistant\""
+        }
+      }
+    },
+    "responses": {
+      "BadRequest": {
+        "description": "请求语法、响应头或查询参数格式非法。",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorEnvelope"
+            },
+            "example": {
+              "error": {
+                "code": "BAD_REQUEST",
+                "message": "Request could not be parsed.",
+                "user_message_key": "error.bad_request",
+                "retryable": false,
+                "trace_id": "trace_01JFP7A00A1",
+                "details": {},
+                "field_errors": []
+              }
+            }
+          }
+        }
+      },
+      "Unauthorized": {
+        "description": "缺少、过期、无效或已清除的匿名会话凭据。",
+        "headers": {
+          "WWW-Authenticate": {
+            "$ref": "#/components/headers/WWWAuthenticate"
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorEnvelope"
+            },
+            "example": {
+              "error": {
+                "code": "SESSION_EXPIRED",
+                "message": "Anonymous session token has expired.",
+                "user_message_key": "error.auth.session_expired",
+                "retryable": true,
+                "trace_id": "trace_01JFP7A00A2",
+                "details": {},
+                "field_errors": []
+              }
+            }
+          }
+        }
+      },
+      "Forbidden": {
+        "description": "已认证但超出权限或未满足授权前置条件。",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorEnvelope"
+            },
+            "example": {
+              "error": {
+                "code": "MEMORY_CONSENT_REQUIRED",
+                "message": "Memory category consent is required.",
+                "user_message_key": "error.memory.consent_required",
+                "retryable": false,
+                "trace_id": "trace_01JFP7A00A3",
+                "details": {
+                  "required_categories": [
+                    "semantic"
+                  ]
+                },
+                "field_errors": []
+              }
+            }
+          }
+        }
+      },
+      "NotFound": {
+        "description": "资源不存在、已清除或不属于当前匿名 scope。",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorEnvelope"
+            }
+          }
+        }
+      },
+      "Conflict": {
+        "description": "当前领域状态、活动任务、幂等键或提案状态发生冲突。",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorEnvelope"
+            },
+            "examples": {
+              "idempotencyReuse": {
+                "summary": "同幂等键不同请求",
+                "value": {
+                  "error": {
+                    "code": "IDEMPOTENCY_KEY_REUSED",
+                    "message": "Idempotency-Key was already used with a different request.",
+                    "user_message_key": "error.idempotency.reused",
+                    "retryable": false,
+                    "trace_id": "trace_01JFP7A00C1",
+                    "details": {
+                      "original_request_hash": "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+                    },
+                    "field_errors": []
+                  }
+                }
+              },
+              "activeTask": {
+                "summary": "已有活动任务",
+                "value": {
+                  "error": {
+                    "code": "ACTIVE_TASK_CONFLICT",
+                    "message": "This trip already has an active task.",
+                    "user_message_key": "error.task.active_conflict",
+                    "retryable": true,
+                    "trace_id": "trace_01JFP7A00C2",
+                    "details": {
+                      "current_task_id": "task_01JFP4B81Y5E3Q7P9K2M6D0S4C",
+                      "current_status": "running"
+                    },
+                    "field_errors": []
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "PreconditionFailed": {
+        "description": "If-Match 或期望版本不匹配；不得静默合并或覆盖。",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorEnvelope"
+            },
+            "examples": {
+              "planConflict": {
+                "summary": "当前计划版本已变化",
+                "value": {
+                  "error": {
+                    "code": "PLAN_VERSION_CONFLICT",
+                    "message": "Proposal was generated from an older plan version.",
+                    "user_message_key": "error.plan.version_conflict",
+                    "retryable": true,
+                    "trace_id": "trace_01JFP7A00D1",
+                    "details": {
+                      "expected_version": 1,
+                      "latest_version": 2,
+                      "latest_etag": "\"plan-2\"",
+                      "latest_trip_url": "/api/v1/trips/trip_01JFP2A43E5N6Y9D0C7Q4K2H8A",
+                      "latest_diff_available": true
+                    },
+                    "field_errors": []
+                  }
+                }
+              },
+              "memoryConflict": {
+                "summary": "记忆 revision 已变化",
+                "value": {
+                  "error": {
+                    "code": "MEMORY_VERSION_CONFLICT",
+                    "message": "Memory was updated by another request.",
+                    "user_message_key": "error.memory.version_conflict",
+                    "retryable": true,
+                    "trace_id": "trace_01JFP7A00D2",
+                    "details": {
+                      "expected_revision": 1,
+                      "latest_revision": 2,
+                      "latest_etag": "\"mem-2\""
+                    },
+                    "field_errors": []
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "UnprocessableEntity": {
+        "description": "JSON 结构可读，但字段语义或跨字段约束失败。",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorEnvelope"
+            },
+            "example": {
+              "error": {
+                "code": "VALIDATION_ERROR",
+                "message": "One or more fields are invalid.",
+                "user_message_key": "error.validation",
+                "retryable": false,
+                "trace_id": "trace_01JFP7A00E1",
+                "details": {},
+                "field_errors": [
+                  {
+                    "path": "brief.end_date",
+                    "code": "DATE_RANGE_INVALID",
+                    "message": "end_date must not be earlier than start_date."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      },
+      "RateLimited": {
+        "description": "会话/IP/provider 配额触发限流。",
+        "headers": {
+          "Retry-After": {
+            "$ref": "#/components/headers/RetryAfter"
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorEnvelope"
+            },
+            "example": {
+              "error": {
+                "code": "RATE_LIMITED",
+                "message": "Too many requests.",
+                "user_message_key": "error.rate_limited",
+                "retryable": true,
+                "trace_id": "trace_01JFP7A00F1",
+                "details": {
+                  "retry_after_seconds": 10
+                },
+                "field_errors": []
+              }
+            }
+          }
+        }
+      },
+      "ServiceUnavailable": {
+        "description": "当前模式所需依赖暂时不可用；可降级路径若明确标记则返回成功体中的 degraded，不套用本响应。",
+        "headers": {
+          "Retry-After": {
+            "$ref": "#/components/headers/RetryAfter"
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorEnvelope"
+            },
+            "example": {
+              "error": {
+                "code": "PROVIDER_UNAVAILABLE",
+                "message": "A required provider is temporarily unavailable.",
+                "user_message_key": "error.provider.unavailable",
+                "retryable": true,
+                "trace_id": "trace_01JFP7A00F2",
+                "details": {
+                  "capability": "route",
+                  "retry_after_seconds": 30
+                },
+                "field_errors": []
+              }
+            }
+          }
+        }
+      }
+    },
+    "schemas": {
+      "ErrorEnvelope": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "error"
+        ],
+        "properties": {
+          "error": {
+            "$ref": "#/components/schemas/ErrorDetail"
+          }
+        }
+      },
+      "ErrorDetail": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "code",
+          "message",
+          "user_message_key",
+          "retryable",
+          "trace_id"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "pattern": "^[A-Z][A-Z0-9_]{2,63}$"
+          },
+          "message": {
+            "type": "string",
+            "description": "面向开发者的安全英文说明；不得包含内部堆栈、提示词或密钥。"
+          },
+          "user_message_key": {
+            "type": "string",
+            "description": "Android 本地化文案键；客户端不解析 message。"
+          },
+          "retryable": {
+            "type": "boolean"
+          },
+          "trace_id": {
+            "type": "string",
+            "minLength": 8,
+            "maxLength": 128
+          },
+          "details": {
+            "type": "object",
+            "additionalProperties": true,
+            "default": {}
+          },
+          "field_errors": {
+            "type": "array",
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/FieldError"
+            }
+          }
+        }
+      },
+      "FieldError": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "path",
+          "code",
+          "message"
+        ],
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "JSON Pointer 风格字段路径。"
+          },
+          "code": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "user_message_key": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "AnonymousAuthRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "installation_id",
+          "client"
+        ],
+        "properties": {
+          "installation_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "非秘密安装 UUID；不作为授权依据。"
+          },
+          "client": {
+            "$ref": "#/components/schemas/ClientInfo"
+          }
+        }
+      },
+      "ClientInfo": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "platform",
+          "app_version",
+          "build_number"
+        ],
+        "properties": {
+          "platform": {
+            "type": "string",
+            "const": "android"
+          },
+          "app_version": {
+            "type": "string",
+            "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+(?:[-+][A-Za-z0-9.-]+)?$"
+          },
+          "build_number": {
+            "type": "integer",
+            "minimum": 1
+          }
+        }
+      },
+      "AnonymousAuthResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "access_token",
+          "token_type",
+          "expires_at",
+          "device_credential",
+          "session",
+          "memory_consent"
+        ],
+        "properties": {
+          "access_token": {
+            "type": "string",
+            "minLength": 32,
+            "writeOnly": false
+          },
+          "token_type": {
+            "type": "string",
+            "const": "Bearer"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "device_credential": {
+            "type": "string",
+            "minLength": 32,
+            "description": "仅经由 TLS 返回；Android 需用 Keystore 保护的持久存储保存，不写日志。"
+          },
+          "session": {
+            "$ref": "#/components/schemas/AnonymousSession"
+          },
+          "memory_consent": {
+            "$ref": "#/components/schemas/MemoryConsent"
+          }
+        }
+      },
+      "AnonymousSession": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "session_id",
+          "device_scope_id",
+          "status",
+          "created_at",
+          "expires_at"
+        ],
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "pattern": "^sess_[A-Za-z0-9_-]+$"
+          },
+          "device_scope_id": {
+            "type": "string",
+            "pattern": "^dsc_[A-Za-z0-9_-]+$",
+            "description": "服务端内部归属标识；客户端不作为业务参数提交。"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "active",
+              "deleting"
+            ]
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "TaskKind": {
+        "type": "string",
+        "enum": [
+          "initial_plan",
+          "edit_proposal"
+        ]
+      },
+      "TaskStatus": {
+        "type": "string",
+        "enum": [
+          "queued",
+          "running",
+          "awaiting_input",
+          "succeeded",
+          "failed",
+          "cancelled",
+          "expired"
+        ]
+      },
+      "TerminalTaskStatus": {
+        "type": "string",
+        "enum": [
+          "succeeded",
+          "failed",
+          "cancelled",
+          "expired"
+        ]
+      },
+      "ProposalStatus": {
+        "type": "string",
+        "enum": [
+          "generating",
+          "ready",
+          "confirmed",
+          "rejected",
+          "expired",
+          "superseded",
+          "failed",
+          "cancelled"
+        ]
+      },
+      "TaskAccepted": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "task_id",
+          "trip_id",
+          "proposal_id",
+          "kind",
+          "status",
+          "status_url",
+          "events_url",
+          "created_at"
+        ],
+        "properties": {
+          "task_id": {
+            "type": "string",
+            "pattern": "^task_[A-Za-z0-9_-]+$"
+          },
+          "trip_id": {
+            "type": "string",
+            "pattern": "^trip_[A-Za-z0-9_-]+$"
+          },
+          "proposal_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^prop_[A-Za-z0-9_-]+$"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/TaskKind"
+          },
+          "status": {
+            "$ref": "#/components/schemas/TaskStatus"
+          },
+          "status_url": {
+            "type": "string",
+            "pattern": "^/api/v1/tasks/.+$"
+          },
+          "events_url": {
+            "type": "string",
+            "pattern": "^/api/v1/tasks/.+/events$"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "TaskSnapshot": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "task_id",
+          "trip_id",
+          "proposal_id",
+          "kind",
+          "status",
+          "status_version",
+          "current_stage",
+          "completed_stages",
+          "pending_interrupt",
+          "resource_refs",
+          "error",
+          "last_event_seq",
+          "attempt",
+          "degraded",
+          "mode",
+          "created_at",
+          "started_at",
+          "finished_at"
+        ],
+        "properties": {
+          "task_id": {
+            "type": "string",
+            "pattern": "^task_[A-Za-z0-9_-]+$"
+          },
+          "trip_id": {
+            "type": "string",
+            "pattern": "^trip_[A-Za-z0-9_-]+$"
+          },
+          "proposal_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^prop_[A-Za-z0-9_-]+$"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/TaskKind"
+          },
+          "status": {
+            "$ref": "#/components/schemas/TaskStatus"
+          },
+          "status_version": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "current_stage": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "normalize_input",
+              "load_context",
+              "research",
+              "plan",
+              "validate",
+              "repair",
+              "finalize",
+              "clarify",
+              "resolve_change",
+              "impact_research",
+              "propose",
+              null
+            ]
+          },
+          "completed_stages": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": {
+              "type": "string"
+            }
+          },
+          "pending_interrupt": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PendingInterrupt"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "resource_refs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ResourceRef"
+            }
+          },
+          "error": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TaskError"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "last_event_seq": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "attempt": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "degraded": {
+            "type": "boolean"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "demo",
+              "live"
+            ]
+          },
+          "retry_of_task_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^task_[A-Za-z0-9_-]+$"
+          },
+          "cancel_requested_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "started_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "finished_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        }
+      },
+      "PendingInterrupt": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "interrupt_id",
+          "created_at",
+          "expires_at",
+          "allow_skip",
+          "questions"
+        ],
+        "properties": {
+          "interrupt_id": {
+            "type": "string",
+            "pattern": "^intr_[A-Za-z0-9_-]+$"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "allow_skip": {
+            "type": "boolean"
+          },
+          "questions": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 3,
+            "items": {
+              "$ref": "#/components/schemas/ClarificationQuestion"
+            }
+          }
+        }
+      },
+      "ClarificationQuestion": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "question_id",
+          "type",
+          "prompt_key",
+          "required"
+        ],
+        "properties": {
+          "question_id": {
+            "type": "string",
+            "pattern": "^q_[A-Za-z0-9_]+$"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "string",
+              "integer",
+              "number",
+              "single_choice",
+              "multi_choice",
+              "date"
+            ]
+          },
+          "prompt_key": {
+            "type": "string"
+          },
+          "explanation_key": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "required": {
+            "type": "boolean"
+          },
+          "options": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "id",
+                "label_key"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "label_key": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "min": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "max": {
+            "type": [
+              "number",
+              "null"
+            ]
+          }
+        }
+      },
+      "ResourceRef": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "type",
+          "id",
+          "url",
+          "status"
+        ],
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "trip_version",
+              "edit_proposal",
+              "evidence",
+              "failed_candidate"
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "available",
+              "pending",
+              "unavailable"
+            ]
+          }
+        }
+      },
+      "TaskError": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "code",
+          "message_key",
+          "retryable",
+          "unmet_constraints",
+          "partial_refs"
+        ],
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "message_key": {
+            "type": "string"
+          },
+          "retryable": {
+            "type": "boolean"
+          },
+          "unmet_constraints": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "partial_refs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ResourceRef"
+            }
+          }
+        }
+      },
+      "ClarificationSubmitRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "interrupt_id",
+          "answer_id",
+          "answers"
+        ],
+        "properties": {
+          "interrupt_id": {
+            "type": "string",
+            "pattern": "^intr_[A-Za-z0-9_-]+$"
+          },
+          "answer_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "answers": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 3,
+            "items": {
+              "$ref": "#/components/schemas/ClarificationAnswer"
+            }
+          }
+        }
+      },
+      "ClarificationAnswer": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "question_id",
+          "skipped"
+        ],
+        "properties": {
+          "question_id": {
+            "type": "string",
+            "pattern": "^q_[A-Za-z0-9_]+$"
+          },
+          "choice_ids": {
+            "type": "array",
+            "default": [],
+            "items": {
+              "type": "string"
+            }
+          },
+          "text": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 2000
+          },
+          "skipped": {
+            "type": "boolean"
+          }
+        }
+      },
+      "CancelTaskAccepted": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "task_id",
+          "status",
+          "cancel_requested_at",
+          "status_url",
+          "events_url"
+        ],
+        "properties": {
+          "task_id": {
+            "type": "string",
+            "pattern": "^task_[A-Za-z0-9_-]+$"
+          },
+          "status": {
+            "$ref": "#/components/schemas/TaskStatus"
+          },
+          "cancel_requested_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "status_url": {
+            "type": "string"
+          },
+          "events_url": {
+            "type": "string"
+          }
+        }
+      },
+      "SseEventEnvelope": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "SSE `data:` 行的 JSON 结构；`id:` 与 `seq` 一致，`event:` 与 `event` 一致。",
+        "required": [
+          "task_id",
+          "seq",
+          "event",
+          "node",
+          "ts",
+          "payload",
+          "trace_id",
+          "attempt"
+        ],
+        "properties": {
+          "task_id": {
+            "type": "string",
+            "pattern": "^task_[A-Za-z0-9_-]+$"
+          },
+          "seq": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "event": {
+            "$ref": "#/components/schemas/TaskEventType"
+          },
+          "node": {
+            "type": "string"
+          },
+          "ts": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "payload": {
+            "type": "object",
+            "additionalProperties": true,
+            "description": "只允许 ID、状态、计数、短文案键；不含计划全文、证据原文、提示词或思维链。"
+          },
+          "trace_id": {
+            "type": "string"
+          },
+          "attempt": {
+            "type": "integer",
+            "minimum": 1
+          }
+        }
+      },
+      "TaskEventType": {
+        "type": "string",
+        "enum": [
+          "task.queued",
+          "task.started",
+          "node.started",
+          "node.finished",
+          "clarify.required",
+          "validation.failed",
+          "plan.updated",
+          "proposal.ready",
+          "plan.completed",
+          "plan.failed",
+          "proposal.failed",
+          "task.cancelled",
+          "task.expired"
+        ]
+      },
+      "TripPlanCreateRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "input_mode"
+        ],
+        "anyOf": [
+          {
+            "required": [
+              "brief"
+            ]
+          },
+          {
+            "required": [
+              "raw_text"
+            ]
+          }
+        ],
+        "properties": {
+          "input_mode": {
+            "type": "string",
+            "enum": [
+              "form",
+              "natural_language",
+              "hybrid"
+            ]
+          },
+          "raw_text": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 8000
+          },
+          "brief": {
+            "$ref": "#/components/schemas/TripBriefInput"
+          },
+          "retry_of_task_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^task_[A-Za-z0-9_-]+$",
+            "description": "用户主动重试失败任务时设置；服务端创建新 task，可复用同 trip。"
+          },
+          "trip_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^trip_[A-Za-z0-9_-]+$",
+            "description": "重试/重建已有 trip 时提供；首次规划省略。"
+          },
+          "client_context": {
+            "$ref": "#/components/schemas/ClientPlanningContext"
+          }
+        }
+      },
+      "TripBriefInput": {
+        "type": "object",
+        "additionalProperties": false,
+        "minProperties": 1,
+        "properties": {
+          "destinations": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 3,
+            "items": {
+              "$ref": "#/components/schemas/DestinationInput"
+            }
+          },
+          "start_date": {
+            "type": "string",
+            "format": "date"
+          },
+          "end_date": {
+            "type": "string",
+            "format": "date"
+          },
+          "traveler_count": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 20
+          },
+          "traveler_profile": {
+            "type": "array",
+            "maxItems": 20,
+            "items": {
+              "$ref": "#/components/schemas/TravelerProfile"
+            }
+          },
+          "budget": {
+            "$ref": "#/components/schemas/BudgetInput"
+          },
+          "preferences": {
+            "type": "array",
+            "maxItems": 30,
+            "items": {
+              "type": "string",
+              "maxLength": 80
+            }
+          },
+          "pace": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "relaxed",
+              "moderate",
+              "intensive",
+              null
+            ]
+          },
+          "transport_modes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TransportMode"
+            }
+          },
+          "accommodation": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 200
+          },
+          "must_visit": {
+            "type": "array",
+            "maxItems": 20,
+            "items": {
+              "$ref": "#/components/schemas/PlaceInput"
+            }
+          },
+          "avoid": {
+            "type": "array",
+            "maxItems": 30,
+            "items": {
+              "type": "string",
+              "maxLength": 120
+            }
+          },
+          "locked_items": {
+            "type": "array",
+            "maxItems": 20,
+            "items": {
+              "$ref": "#/components/schemas/LockedItemInput"
+            }
+          },
+          "arrival_constraint": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 500
+          },
+          "departure_constraint": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 500
+          },
+          "accessibility": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 100
+            }
+          },
+          "dietary": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 100
+            }
+          }
+        }
+      },
+      "ClientPlanningContext": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "locale": {
+            "type": "string",
+            "default": "zh-CN"
+          },
+          "timezone": {
+            "type": "string",
+            "default": "Asia/Shanghai"
+          }
+        }
+      },
+      "DestinationInput": {
+        "type": "object",
+        "additionalProperties": false,
+        "minProperties": 1,
+        "properties": {
+          "city_code": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 64
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 120
+          },
+          "country_code": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^[A-Z]{2}$"
+          }
+        }
+      },
+      "TravelerProfile": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "role"
+        ],
+        "properties": {
+          "role": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 40,
+            "description": "同行角色化名，如 adult_1；不要求真实姓名。"
+          },
+          "preferences": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 80
+            }
+          },
+          "hard_constraints": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 120
+            }
+          }
+        }
+      },
+      "BudgetInput": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "amount_minor",
+          "currency",
+          "basis"
+        ],
+        "properties": {
+          "amount_minor": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9000000000000000,
+            "description": "整数最小货币单位；未知不传该结构，不以 0 占位。"
+          },
+          "currency": {
+            "type": "string",
+            "pattern": "^[A-Z]{3}$",
+            "example": "CNY"
+          },
+          "basis": {
+            "type": "string",
+            "enum": [
+              "total",
+              "per_person"
+            ]
+          },
+          "includes": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "enum": [
+                "intercity_transport",
+                "local_transport",
+                "accommodation",
+                "meals",
+                "tickets_activities",
+                "other",
+                "contingency"
+              ]
+            }
+          }
+        }
+      },
+      "TransportMode": {
+        "type": "string",
+        "enum": [
+          "walking",
+          "public_transit",
+          "metro",
+          "bus",
+          "taxi",
+          "driving",
+          "cycling",
+          "rail",
+          "flight",
+          "other"
+        ]
+      },
+      "PlaceInput": {
+        "type": "object",
+        "additionalProperties": false,
+        "minProperties": 1,
+        "properties": {
+          "entity_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 128
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 160
+          },
+          "city_code": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 64
+          }
+        }
+      },
+      "LockedItemInput": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "target_kind",
+          "target_ref",
+          "reason"
+        ],
+        "properties": {
+          "target_kind": {
+            "type": "string",
+            "enum": [
+              "day",
+              "item",
+              "date",
+              "place"
+            ]
+          },
+          "target_ref": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 300
+          }
+        }
+      },
+      "TripStatus": {
+        "type": "string",
+        "enum": [
+          "active",
+          "deleting"
+        ]
+      },
+      "TripSnapshot": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "trip_id",
+          "status",
+          "current_plan_version",
+          "etag",
+          "brief",
+          "plan",
+          "evidence",
+          "active_proposal",
+          "mode",
+          "degraded",
+          "updated_at"
+        ],
+        "properties": {
+          "trip_id": {
+            "type": "string",
+            "pattern": "^trip_[A-Za-z0-9_-]+$"
+          },
+          "status": {
+            "$ref": "#/components/schemas/TripStatus"
+          },
+          "current_plan_version": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "etag": {
+            "type": "string",
+            "pattern": "^\"plan-(0|[1-9][0-9]*)\"$"
+          },
+          "brief": {
+            "$ref": "#/components/schemas/TripBrief"
+          },
+          "plan": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ItineraryPlan"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "evidence": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EvidenceItem"
+            }
+          },
+          "active_proposal": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/EditProposalSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "demo",
+              "live"
+            ]
+          },
+          "degraded": {
+            "type": "boolean"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "TripBrief": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "destinations",
+          "start_date",
+          "end_date",
+          "traveler_count",
+          "budget",
+          "preferences",
+          "transport_modes",
+          "locked_items",
+          "normalized_at"
+        ],
+        "properties": {
+          "destinations": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 3,
+            "items": {
+              "$ref": "#/components/schemas/Destination"
+            }
+          },
+          "start_date": {
+            "type": "string",
+            "format": "date"
+          },
+          "end_date": {
+            "type": "string",
+            "format": "date"
+          },
+          "traveler_count": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 20
+          },
+          "traveler_profile": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TravelerProfile"
+            }
+          },
+          "budget": {
+            "$ref": "#/components/schemas/BudgetInput"
+          },
+          "preferences": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "pace": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "relaxed",
+              "moderate",
+              "intensive",
+              null
+            ]
+          },
+          "transport_modes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TransportMode"
+            }
+          },
+          "accommodation": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "must_visit": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PlaceInput"
+            }
+          },
+          "avoid": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "locked_items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LockedItemInput"
+            }
+          },
+          "accessibility": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "dietary": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "normalized_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "Destination": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "city_code",
+          "name",
+          "timezone"
+        ],
+        "properties": {
+          "city_code": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "country_code": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^[A-Z]{2}$"
+          },
+          "timezone": {
+            "type": "string"
+          }
+        }
+      },
+      "ItineraryPlan": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "plan_version",
+          "trip_id",
+          "brief_version",
+          "title",
+          "days",
+          "budget_summary",
+          "evidence_refs",
+          "warnings",
+          "validation_summary",
+          "source_kind",
+          "source_task_id",
+          "source_proposal_id",
+          "restored_from",
+          "created_at"
+        ],
+        "properties": {
+          "plan_version": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "trip_id": {
+            "type": "string"
+          },
+          "brief_version": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "title": {
+            "type": "string"
+          },
+          "days": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PlanDay"
+            }
+          },
+          "budget_summary": {
+            "$ref": "#/components/schemas/BudgetSummary"
+          },
+          "evidence_refs": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": {
+              "type": "string"
+            }
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PlanWarning"
+            }
+          },
+          "validation_summary": {
+            "$ref": "#/components/schemas/ValidationSummary"
+          },
+          "source_kind": {
+            "type": "string",
+            "enum": [
+              "initial_task",
+              "confirmed_proposal",
+              "restored_version"
+            ]
+          },
+          "source_task_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "source_proposal_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "restored_from": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "PlanDay": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "day_id",
+          "date",
+          "day_index",
+          "title",
+          "items"
+        ],
+        "properties": {
+          "day_id": {
+            "type": "string",
+            "pattern": "^day_[A-Za-z0-9_-]+$"
+          },
+          "date": {
+            "type": "string",
+            "format": "date"
+          },
+          "day_index": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "title": {
+            "type": "string"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PlanItem"
+            }
+          },
+          "day_warning_keys": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "PlanItem": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "item_id",
+          "type",
+          "title",
+          "start_time",
+          "end_time",
+          "duration_minutes",
+          "locked",
+          "evidence_ids",
+          "status"
+        ],
+        "properties": {
+          "item_id": {
+            "type": "string",
+            "pattern": "^item_[A-Za-z0-9_-]+$"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "place",
+              "meal",
+              "accommodation",
+              "transport",
+              "buffer",
+              "note"
+            ]
+          },
+          "title": {
+            "type": "string"
+          },
+          "start_time": {
+            "type": "string",
+            "pattern": "^(?:[01][0-9]|2[0-3]):[0-5][0-9]$"
+          },
+          "end_time": {
+            "type": "string",
+            "pattern": "^(?:[01][0-9]|2[0-3]):[0-5][0-9]$"
+          },
+          "duration_minutes": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1440
+          },
+          "place": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PlanPlace"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "locked": {
+            "type": "boolean"
+          },
+          "evidence_ids": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": {
+              "type": "string"
+            }
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "sourced",
+              "estimated",
+              "user_provided",
+              "unverified",
+              "unavailable"
+            ]
+          },
+          "cost": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CostRange"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "PlanPlace": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "city_code"
+        ],
+        "properties": {
+          "entity_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "city_code": {
+            "type": "string"
+          },
+          "address": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "location": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/GeoPoint"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "GeoPoint": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "latitude",
+          "longitude"
+        ],
+        "properties": {
+          "latitude": {
+            "type": "number",
+            "minimum": -90,
+            "maximum": 90
+          },
+          "longitude": {
+            "type": "number",
+            "minimum": -180,
+            "maximum": 180
+          }
+        }
+      },
+      "CostRange": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "amount_min_minor",
+          "amount_max_minor",
+          "currency",
+          "price_status"
+        ],
+        "properties": {
+          "amount_min_minor": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "amount_max_minor": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "currency": {
+            "type": "string",
+            "pattern": "^[A-Z]{3}$"
+          },
+          "price_status": {
+            "type": "string",
+            "enum": [
+              "known",
+              "estimated",
+              "unknown",
+              "user_provided"
+            ]
+          }
+        }
+      },
+      "BudgetCategory": {
+        "type": "string",
+        "enum": [
+          "intercity_transport",
+          "local_transport",
+          "accommodation",
+          "meals",
+          "tickets_activities",
+          "other",
+          "contingency"
+        ]
+      },
+      "BudgetLine": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "category",
+          "amount_min_minor",
+          "amount_max_minor",
+          "currency",
+          "price_status",
+          "evidence_ids",
+          "unknown_reason"
+        ],
+        "properties": {
+          "category": {
+            "$ref": "#/components/schemas/BudgetCategory"
+          },
+          "amount_min_minor": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "amount_max_minor": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "currency": {
+            "type": "string",
+            "pattern": "^[A-Z]{3}$"
+          },
+          "price_status": {
+            "type": "string",
+            "enum": [
+              "known",
+              "estimated",
+              "unknown",
+              "user_provided"
+            ]
+          },
+          "evidence_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "unknown_reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "BudgetSummary": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "currency",
+          "budget_amount_minor",
+          "budget_basis",
+          "total_known_minor",
+          "unknown_count",
+          "budget_gap_minor",
+          "within_budget",
+          "lines"
+        ],
+        "properties": {
+          "currency": {
+            "type": "string",
+            "pattern": "^[A-Z]{3}$"
+          },
+          "budget_amount_minor": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "budget_basis": {
+            "type": "string",
+            "enum": [
+              "total",
+              "per_person"
+            ]
+          },
+          "total_known_minor": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "unknown_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "budget_gap_minor": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "已知金额与预算之差；存在未知项时为 null，不把未知价格算作 0。"
+          },
+          "within_budget": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "仅所有必需项价格已知时才可为 true/false；否则为 null。"
+          },
+          "lines": {
+            "type": "array",
+            "minItems": 7,
+            "maxItems": 7,
+            "items": {
+              "$ref": "#/components/schemas/BudgetLine"
+            }
+          }
+        }
+      },
+      "PlanWarning": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "warning_id",
+          "code",
+          "severity",
+          "message_key",
+          "day_id",
+          "item_id",
+          "evidence_ids"
+        ],
+        "properties": {
+          "warning_id": {
+            "type": "string"
+          },
+          "code": {
+            "type": "string"
+          },
+          "severity": {
+            "type": "string",
+            "enum": [
+              "info",
+              "caution",
+              "blocking"
+            ]
+          },
+          "message_key": {
+            "type": "string"
+          },
+          "day_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "item_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "evidence_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "ValidationSummary": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "hard_constraints_passed",
+          "repair_count",
+          "validated_at"
+        ],
+        "properties": {
+          "hard_constraints_passed": {
+            "type": "boolean"
+          },
+          "repair_count": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2
+          },
+          "warning_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "rule_set_version": {
+            "type": "string"
+          },
+          "validated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "EvidenceItem": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "evidence_id",
+          "source_type",
+          "source_class",
+          "provider",
+          "title",
+          "source_uri",
+          "retrieved_at",
+          "valid_until",
+          "applicable_dates",
+          "status",
+          "confidence",
+          "coverage_fields",
+          "mode",
+          "citation_label",
+          "document_id",
+          "document_version",
+          "chunk_id"
+        ],
+        "properties": {
+          "evidence_id": {
+            "type": "string",
+            "pattern": "^ev_[A-Za-z0-9_-]+$"
+          },
+          "source_type": {
+            "type": "string",
+            "enum": [
+              "rag",
+              "route_tool",
+              "weather_tool",
+              "place_tool",
+              "search_tool",
+              "user_input",
+              "deterministic_rule"
+            ]
+          },
+          "source_class": {
+            "type": "string",
+            "enum": [
+              "official",
+              "curated_guide",
+              "live_provider",
+              "user_provided",
+              "seed_demo",
+              "estimated"
+            ]
+          },
+          "provider": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "source_uri": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "retrieved_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "valid_until": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "applicable_dates": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "sourced",
+              "estimated",
+              "user_provided",
+              "unverified",
+              "unavailable"
+            ]
+          },
+          "confidence": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "coverage_fields": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "demo",
+              "live"
+            ]
+          },
+          "degraded": {
+            "type": "boolean",
+            "default": false
+          },
+          "citation_label": {
+            "type": "string"
+          },
+          "document_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "document_version": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "chunk_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "content_sha256": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^sha256:[a-f0-9]{64}$"
+          }
+        }
+      },
+      "VersionSummary": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "version",
+          "is_current",
+          "title",
+          "source_kind",
+          "source_task_id",
+          "source_proposal_id",
+          "restored_from",
+          "created_at",
+          "snapshot_url"
+        ],
+        "properties": {
+          "version": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "is_current": {
+            "type": "boolean"
+          },
+          "title": {
+            "type": "string"
+          },
+          "summary": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "source_kind": {
+            "type": "string",
+            "enum": [
+              "initial_task",
+              "confirmed_proposal",
+              "restored_version"
+            ]
+          },
+          "source_task_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "source_proposal_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "restored_from": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "snapshot_url": {
+            "type": "string",
+            "pattern": "^/api/v1/trips/.+\\?version=[1-9][0-9]*$"
+          }
+        }
+      },
+      "VersionList": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "items",
+          "next_cursor"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/VersionSummary"
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "ChangeOpType": {
+        "type": "string",
+        "enum": [
+          "add_item",
+          "remove_item",
+          "replace_item",
+          "move_item",
+          "lock_item",
+          "unlock_item",
+          "set_preference",
+          "set_transport"
+        ]
+      },
+      "ChangeOp": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "op_id",
+          "type"
+        ],
+        "properties": {
+          "op_id": {
+            "type": "string",
+            "pattern": "^op_[A-Za-z0-9_-]+$"
+          },
+          "type": {
+            "$ref": "#/components/schemas/ChangeOpType"
+          },
+          "day_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "item_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "target_item_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "payload": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 300
+          }
+        }
+      },
+      "EditProposalCreateRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "base_version"
+        ],
+        "anyOf": [
+          {
+            "required": [
+              "instruction"
+            ],
+            "properties": {
+              "instruction": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          },
+          {
+            "required": [
+              "ops"
+            ],
+            "properties": {
+              "ops": {
+                "type": "array",
+                "minItems": 1
+              }
+            }
+          }
+        ],
+        "properties": {
+          "base_version": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "instruction": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "minLength": 1,
+            "maxLength": 4000
+          },
+          "ops": {
+            "type": "array",
+            "maxItems": 30,
+            "items": {
+              "$ref": "#/components/schemas/ChangeOp"
+            }
+          },
+          "preserve_locked": {
+            "type": "boolean",
+            "default": true,
+            "description": "v1 必须为 true；锁定项不可通过单次提案静默改动。"
+          }
+        }
+      },
+      "EditProposalSummary": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "proposal_id",
+          "status",
+          "base_version",
+          "summary",
+          "expires_at",
+          "updated_at",
+          "resource_url"
+        ],
+        "properties": {
+          "proposal_id": {
+            "type": "string",
+            "pattern": "^prop_[A-Za-z0-9_-]+$"
+          },
+          "status": {
+            "$ref": "#/components/schemas/ProposalStatus"
+          },
+          "base_version": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "summary": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "expires_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "resource_url": {
+            "type": "string"
+          }
+        }
+      },
+      "EditProposal": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "proposal_id",
+          "trip_id",
+          "task_id",
+          "status",
+          "base_version",
+          "etag",
+          "instruction",
+          "ops",
+          "summary",
+          "candidate",
+          "diff",
+          "validation",
+          "error",
+          "expires_at",
+          "created_at",
+          "updated_at",
+          "confirmed_at",
+          "rejected_at",
+          "confirmed_version"
+        ],
+        "properties": {
+          "proposal_id": {
+            "type": "string",
+            "pattern": "^prop_[A-Za-z0-9_-]+$"
+          },
+          "trip_id": {
+            "type": "string",
+            "pattern": "^trip_[A-Za-z0-9_-]+$"
+          },
+          "task_id": {
+            "type": "string",
+            "pattern": "^task_[A-Za-z0-9_-]+$"
+          },
+          "status": {
+            "$ref": "#/components/schemas/ProposalStatus"
+          },
+          "base_version": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "etag": {
+            "type": "string",
+            "pattern": "^\"prop-[1-9][0-9]*\"$"
+          },
+          "instruction": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ops": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ChangeOp"
+            }
+          },
+          "summary": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "candidate": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ItineraryPlan"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "diff": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ProposalDiff"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "validation": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ValidationSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "error": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TaskError"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "supersedes_proposal_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "superseded_by_proposal_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "expires_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "confirmed_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "rejected_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "confirmed_version": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1
+          }
+        }
+      },
+      "ProposalDiff": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "base_version",
+          "candidate_version",
+          "summary",
+          "day_diffs",
+          "budget_delta",
+          "locked_check",
+          "remaining_warning_count"
+        ],
+        "properties": {
+          "base_version": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "candidate_version": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "summary": {
+            "type": "string"
+          },
+          "day_diffs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DayDiff"
+            }
+          },
+          "budget_delta": {
+            "$ref": "#/components/schemas/BudgetDelta"
+          },
+          "locked_check": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "passed",
+              "locked_item_ids",
+              "violated_item_ids"
+            ],
+            "properties": {
+              "passed": {
+                "type": "boolean"
+              },
+              "locked_item_ids": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "violated_item_ids": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "remaining_warning_count": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "DayDiff": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "day_id",
+          "date",
+          "change_kind",
+          "changes"
+        ],
+        "properties": {
+          "day_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "date": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
+          "change_kind": {
+            "type": "string",
+            "enum": [
+              "unchanged",
+              "added",
+              "removed",
+              "changed"
+            ]
+          },
+          "changes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ItemDiff"
+            }
+          }
+        }
+      },
+      "ItemDiff": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "change_kind",
+          "item_id",
+          "before",
+          "after",
+          "time_delta_minutes",
+          "cost_delta_minor"
+        ],
+        "properties": {
+          "change_kind": {
+            "type": "string",
+            "enum": [
+              "unchanged",
+              "added",
+              "removed",
+              "replaced",
+              "moved"
+            ]
+          },
+          "item_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "before": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PlanItem"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "after": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PlanItem"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "time_delta_minutes": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "cost_delta_minor": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        }
+      },
+      "BudgetDelta": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "currency",
+          "known_minor_delta",
+          "unknown_count_delta",
+          "within_budget_before",
+          "within_budget_after"
+        ],
+        "properties": {
+          "currency": {
+            "type": "string",
+            "pattern": "^[A-Z]{3}$"
+          },
+          "known_minor_delta": {
+            "type": "integer"
+          },
+          "unknown_count_delta": {
+            "type": "integer"
+          },
+          "within_budget_before": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "within_budget_after": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          }
+        }
+      },
+      "ConfirmProposalRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "expected_current_plan_version"
+        ],
+        "properties": {
+          "expected_current_plan_version": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 300
+          }
+        }
+      },
+      "RejectProposalRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 300
+          }
+        }
+      },
+      "ProposalCommitResult": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "proposal",
+          "trip",
+          "committed_version",
+          "replayed"
+        ],
+        "properties": {
+          "proposal": {
+            "$ref": "#/components/schemas/EditProposal"
+          },
+          "trip": {
+            "$ref": "#/components/schemas/TripSnapshot"
+          },
+          "committed_version": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "replayed": {
+            "type": "boolean"
+          }
+        }
+      },
+      "LongTermMemoryKind": {
+        "type": "string",
+        "enum": [
+          "preference",
+          "semantic",
+          "episodic"
+        ]
+      },
+      "MemoryKind": {
+        "type": "string",
+        "description": "API 的长期记忆集合；工作记忆不属于长期记忆 CRUD。",
+        "enum": [
+          "preference",
+          "semantic",
+          "episodic"
+        ]
+      },
+      "MemoryStatus": {
+        "type": "string",
+        "enum": [
+          "active",
+          "paused",
+          "superseded"
+        ]
+      },
+      "MemoryConsentStatus": {
+        "type": "string",
+        "enum": [
+          "not_asked",
+          "granted",
+          "denied",
+          "revoked"
+        ]
+      },
+      "MemoryCategoryConsent": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "episodic",
+          "semantic",
+          "preference"
+        ],
+        "properties": {
+          "episodic": {
+            "type": "boolean"
+          },
+          "semantic": {
+            "type": "boolean"
+          },
+          "preference": {
+            "type": "boolean"
+          }
+        }
+      },
+      "MemoryConsent": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "status",
+          "policy_version",
+          "categories",
+          "updated_at"
+        ],
+        "properties": {
+          "status": {
+            "$ref": "#/components/schemas/MemoryConsentStatus"
+          },
+          "policy_version": {
+            "type": "string"
+          },
+          "categories": {
+            "$ref": "#/components/schemas/MemoryCategoryConsent"
+          },
+          "consent_version": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "MemoryConsentUpdateRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "policy_version",
+          "categories"
+        ],
+        "properties": {
+          "policy_version": {
+            "type": "string"
+          },
+          "categories": {
+            "$ref": "#/components/schemas/MemoryCategoryConsent"
+          }
+        }
+      },
+      "MemorySource": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "type",
+          "ref_id",
+          "policy_version"
+        ],
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "user_explicit",
+              "user_edited",
+              "accepted_confirmation",
+              "confirmed_trip",
+              "confirmed_proposal"
+            ]
+          },
+          "ref_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "policy_version": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "Memory": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "memory_id",
+          "kind",
+          "namespace",
+          "key",
+          "value",
+          "summary",
+          "source",
+          "confidence",
+          "importance",
+          "status",
+          "valid_from",
+          "valid_until",
+          "expires_at",
+          "scope_context",
+          "evidence_refs",
+          "content_hash",
+          "revision",
+          "etag",
+          "created_at",
+          "updated_at",
+          "last_recalled_at",
+          "recall_count"
+        ],
+        "properties": {
+          "memory_id": {
+            "type": "string",
+            "pattern": "^mem_[A-Za-z0-9_-]+$"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/LongTermMemoryKind"
+          },
+          "namespace": {
+            "type": "string",
+            "pattern": "^travel\\.[a-z_]+$"
+          },
+          "key": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{1,63}$",
+            "description": "注册化语义键；自动生成的 episodic key 也必须遵守同一模式且不得包含冒号。"
+          },
+          "value": {
+            "type": "object",
+            "additionalProperties": true,
+            "description": "注册键对应的结构化值；不得用自由文本替代关键字段。"
+          },
+          "summary": {
+            "type": "string",
+            "maxLength": 500
+          },
+          "source": {
+            "$ref": "#/components/schemas/MemorySource"
+          },
+          "confidence": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "importance": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "status": {
+            "$ref": "#/components/schemas/MemoryStatus"
+          },
+          "valid_from": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "valid_until": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "scope_context": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "evidence_refs": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": {
+              "type": "string"
+            }
+          },
+          "content_hash": {
+            "type": "string",
+            "pattern": "^sha256:[a-f0-9]{64}$"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "etag": {
+            "type": "string",
+            "pattern": "^\"mem-[1-9][0-9]*\"$"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "last_recalled_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "recall_count": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "MemoryCreateRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "kind",
+          "namespace",
+          "key",
+          "value",
+          "summary",
+          "importance",
+          "scope_context"
+        ],
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/LongTermMemoryKind"
+          },
+          "namespace": {
+            "type": "string",
+            "pattern": "^travel\\.[a-z_]+$"
+          },
+          "key": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{1,63}$"
+          },
+          "value": {
+            "type": "object",
+            "minProperties": 1,
+            "additionalProperties": true
+          },
+          "summary": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500
+          },
+          "importance": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "valid_from": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "valid_until": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "expires_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "可缩短默认 TTL；超过该类上限时按上限截断或 422 明确拒绝，不静默延长。"
+          },
+          "scope_context": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "evidence_refs": {
+            "type": "array",
+            "maxItems": 20,
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "MemoryPatchRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "minProperties": 1,
+        "properties": {
+          "value": {
+            "type": "object",
+            "minProperties": 1,
+            "additionalProperties": true
+          },
+          "summary": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500
+          },
+          "importance": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "active",
+              "paused"
+            ]
+          },
+          "valid_from": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "valid_until": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "scope_context": {
+            "type": "object",
+            "additionalProperties": true
+          }
+        }
+      },
+      "MemoryList": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "consent",
+          "items",
+          "next_cursor"
+        ],
+        "properties": {
+          "consent": {
+            "$ref": "#/components/schemas/MemoryConsent"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Memory"
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "DeletionReceipt": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "deletion_id",
+          "resource_type",
+          "resource_id",
+          "status",
+          "logically_deleted",
+          "accepted_at",
+          "purge_deadline",
+          "cleared_categories"
+        ],
+        "properties": {
+          "deletion_id": {
+            "type": "string",
+            "pattern": "^del_[A-Za-z0-9_-]+$"
+          },
+          "resource_type": {
+            "type": "string",
+            "enum": [
+              "memory_collection",
+              "session_scope"
+            ]
+          },
+          "resource_id": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "completed",
+              "pending_cleanup"
+            ]
+          },
+          "logically_deleted": {
+            "type": "boolean",
+            "const": true
+          },
+          "accepted_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "purge_deadline": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "cleared_categories": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "SourceClass": {
+        "type": "string",
+        "enum": [
+          "official",
+          "curated_guide",
+          "seed_demo",
+          "user_provided_controlled"
+        ]
+      },
+      "AuthorityLevel": {
+        "type": "string",
+        "enum": [
+          "official",
+          "curated",
+          "community",
+          "seed"
+        ]
+      },
+      "Freshness": {
+        "type": "string",
+        "enum": [
+          "live",
+          "static_reference",
+          "expiring",
+          "expired",
+          "unknown"
+        ]
+      },
+      "RagSearchRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "query"
+        ],
+        "properties": {
+          "query": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2000
+          },
+          "filters": {
+            "$ref": "#/components/schemas/RagSearchFilters"
+          },
+          "top_k": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10,
+            "default": 5
+          },
+          "candidate_k": {
+            "type": "integer",
+            "minimum": 5,
+            "maximum": 40,
+            "default": 20,
+            "description": "仅服务端/评测调优；超过配置上限会被钳制并记录实际值。"
+          },
+          "allow_fallback": {
+            "type": "boolean",
+            "default": true
+          },
+          "rerank": {
+            "type": "boolean",
+            "default": false
+          },
+          "locale": {
+            "type": "string",
+            "default": "zh-CN"
+          }
+        }
+      },
+      "RagSearchFilters": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "city_codes": {
+            "type": "array",
+            "maxItems": 10,
+            "items": {
+              "type": "string"
+            }
+          },
+          "region_codes": {
+            "type": "array",
+            "maxItems": 10,
+            "items": {
+              "type": "string"
+            }
+          },
+          "categories": {
+            "type": "array",
+            "maxItems": 20,
+            "items": {
+              "type": "string"
+            }
+          },
+          "entity_ids": {
+            "type": "array",
+            "maxItems": 20,
+            "items": {
+              "type": "string"
+            }
+          },
+          "language": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "as_of_date": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
+          "source_classes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SourceClass"
+            }
+          }
+        }
+      },
+      "RetrievedChunk": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "chunk_id",
+          "document_id",
+          "document_version",
+          "title",
+          "text",
+          "snippet",
+          "score",
+          "source_class",
+          "authority",
+          "source_uri",
+          "license",
+          "retrieved_at",
+          "valid_until",
+          "freshness"
+        ],
+        "properties": {
+          "chunk_id": {
+            "type": "string"
+          },
+          "document_id": {
+            "type": "string"
+          },
+          "document_version": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "title": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          },
+          "snippet": {
+            "type": "string"
+          },
+          "score": {
+            "type": "number"
+          },
+          "source_class": {
+            "$ref": "#/components/schemas/SourceClass"
+          },
+          "authority": {
+            "$ref": "#/components/schemas/AuthorityLevel"
+          },
+          "source_uri": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "license": {
+            "type": "string"
+          },
+          "retrieved_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "valid_until": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "freshness": {
+            "$ref": "#/components/schemas/Freshness"
+          }
+        }
+      },
+      "RagSearchResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "retrieval_id",
+          "retrieval_mode",
+          "provider",
+          "degraded",
+          "fallback_from",
+          "index_version",
+          "results",
+          "coverage_note",
+          "time_sensitive_fact_status",
+          "latency_ms"
+        ],
+        "properties": {
+          "retrieval_id": {
+            "type": "string",
+            "pattern": "^ret_[A-Za-z0-9_-]+$"
+          },
+          "retrieval_mode": {
+            "type": "string",
+            "enum": [
+              "local",
+              "local_seed",
+              "ragflow"
+            ]
+          },
+          "provider": {
+            "type": "string"
+          },
+          "degraded": {
+            "type": "boolean"
+          },
+          "fallback_from": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "ragflow",
+              null
+            ]
+          },
+          "index_version": {
+            "type": "string"
+          },
+          "results": {
+            "type": "array",
+            "maxItems": 10,
+            "items": {
+              "$ref": "#/components/schemas/RetrievedChunk"
+            }
+          },
+          "coverage_note": {
+            "type": "string"
+          },
+          "time_sensitive_fact_status": {
+            "type": "string",
+            "enum": [
+              "not_time_sensitive",
+              "unavailable",
+              "served_by_live_tool"
+            ]
+          },
+          "latency_ms": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "RagIngestDocument": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "document_id",
+          "title",
+          "language",
+          "source_class",
+          "source_uri",
+          "license",
+          "publisher",
+          "authority",
+          "retrieved_at",
+          "valid_until",
+          "city_codes",
+          "categories",
+          "review_status",
+          "checksum",
+          "content_text"
+        ],
+        "properties": {
+          "document_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{1,127}$"
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 300
+          },
+          "language": {
+            "type": "string",
+            "pattern": "^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})?$"
+          },
+          "source_class": {
+            "$ref": "#/components/schemas/SourceClass"
+          },
+          "source_uri": {
+            "type": "string",
+            "format": "uri"
+          },
+          "license": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160
+          },
+          "publisher": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "authority": {
+            "$ref": "#/components/schemas/AuthorityLevel"
+          },
+          "retrieved_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "valid_from": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "valid_until": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "city_codes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "region_codes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "categories": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "string"
+            }
+          },
+          "entity_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "review_status": {
+            "type": "string",
+            "enum": [
+              "approved"
+            ],
+            "description": "v1 ingest 只接受已审核文档；draft/retired 不允许直接发布。"
+          },
+          "reviewer": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "checksum": {
+            "type": "string",
+            "pattern": "^sha256:[a-f0-9]{64}$"
+          },
+          "content_text": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500000
+          }
+        }
+      },
+      "RagIngestRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "manifest_version",
+          "documents"
+        ],
+        "properties": {
+          "manifest_version": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
+          },
+          "documents": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 20,
+            "items": {
+              "$ref": "#/components/schemas/RagIngestDocument"
+            }
+          }
+        }
+      },
+      "RagIngestionAccepted": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "ingestion_id",
+          "status",
+          "status_url",
+          "document_versions",
+          "accepted_at",
+          "degraded"
+        ],
+        "properties": {
+          "ingestion_id": {
+            "type": "string",
+            "pattern": "^ing_[A-Za-z0-9_-]+$"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "queued",
+              "indexing"
+            ]
+          },
+          "status_url": {
+            "type": "string"
+          },
+          "document_versions": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "document_id",
+                "document_version",
+                "checksum"
+              ],
+              "properties": {
+                "document_id": {
+                  "type": "string"
+                },
+                "document_version": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "checksum": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "accepted_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "degraded": {
+            "type": "boolean"
+          }
+        }
+      },
+      "RagIngestionStatus": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "ingestion_id",
+          "status",
+          "document_versions",
+          "index_version",
+          "accepted_at",
+          "started_at",
+          "finished_at",
+          "error"
+        ],
+        "properties": {
+          "ingestion_id": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "queued",
+              "indexing",
+              "validating",
+              "shadow_index",
+              "completed",
+              "failed"
+            ]
+          },
+          "document_versions": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": true
+            }
+          },
+          "index_version": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "accepted_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "started_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "finished_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "error": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ErrorDetail"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "RagRetireRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "reason",
+          "effective_at"
+        ],
+        "properties": {
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500
+          },
+          "effective_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "RagRetireReceipt": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "document_id",
+          "document_version",
+          "status",
+          "effective_at",
+          "index_version",
+          "message"
+        ],
+        "properties": {
+          "document_id": {
+            "type": "string"
+          },
+          "document_version": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "retiring",
+              "retired"
+            ]
+          },
+          "effective_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "index_version": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          }
+        }
+      },
+      "HealthResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "status",
+          "service",
+          "version",
+          "checked_at"
+        ],
+        "properties": {
+          "status": {
+            "type": "string",
+            "const": "ok"
+          },
+          "service": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          },
+          "checked_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "ReadyCheck": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "status"
+        ],
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "ok",
+              "degraded",
+              "mock",
+              "seed_demo",
+              "error",
+              "skipped"
+            ]
+          },
+          "code": {
+            "type": "string"
+          },
+          "latency_ms": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "required": {
+            "type": "boolean"
+          },
+          "detail": {
+            "type": "string",
+            "description": "仅安全短说明，无 URL、密钥或堆栈。"
+          }
+        }
+      },
+      "ReadyResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "status",
+          "mode",
+          "degraded",
+          "version",
+          "checked_at",
+          "checks",
+          "capabilities"
+        ],
+        "properties": {
+          "status": {
+            "type": "string",
+            "const": "ready"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "demo",
+              "live"
+            ]
+          },
+          "degraded": {
+            "type": "boolean"
+          },
+          "version": {
+            "type": "string"
+          },
+          "checked_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "checks": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/ReadyCheck"
+            }
+          },
+          "capabilities": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "retry_after_seconds": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "客户端可用于诊断并发重放；幂等响应的业务字段完全相同。"
+          }
+        }
+      },
+      "RestoreVersionRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "expected_current_plan_version",
+          "reason"
+        ],
+        "properties": {
+          "expected_current_plan_version": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 300
+          }
+        }
+      },
+      "RestoreVersionResult": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "trip",
+          "committed_version",
+          "restored_from",
+          "replayed"
+        ],
+        "properties": {
+          "trip": {
+            "$ref": "#/components/schemas/TripSnapshot"
+          },
+          "committed_version": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "restored_from": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "replayed": {
+            "type": "boolean"
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,16 @@
+[Unit]
+Description=Health, TLS, disk and backup monitoring for travel-assistant-agent
+After=docker.service network-online.target
+Requires=docker.service
+
+[Service]
+Type=oneshot
+User=root
+WorkingDirectory=/opt/travel-assistant-agent
+Environment=HOME=/tmp
+Environment=DOCKER_CONFIG=/tmp/travel-agent-docker
+ExecStart=/opt/travel-assistant-agent/deploy/monitor.sh --env-file /opt/travel-assistant-agent/.env.production --alert-url-file /etc/travel-agent/alert-webhook-url --backup-dir /var/backups/travel-assistant-agent
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=full

@@ -1,0 +1,189 @@
+name: travel-assistant-agent
+
+x-backend-environment: &backend-environment
+  APP_MODE: ${APP_MODE:-demo}
+  ENVIRONMENT: ${ENVIRONMENT:-production}
+  DATABASE_URL: ${DATABASE_URL:-sqlite:////data/travel.db}
+  DATA_DIR: /data
+  # Compose runs API and worker as separate services. Set true only for a
+  # single-container deployment; standalone workers remain safe via DB leases.
+  INLINE_WORKER: ${INLINE_WORKER:-false}
+  PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-http://localhost:8000}
+  CORS_ORIGINS: ${CORS_ORIGINS:-*}
+  FORWARDED_ALLOW_IPS: ${FORWARDED_ALLOW_IPS:-127.0.0.1}
+  ANONYMOUS_TOKEN_TTL_DAYS: ${ANONYMOUS_TOKEN_TTL_DAYS:-90}
+  TASK_EVENT_RETENTION_DAYS: ${TASK_EVENT_RETENTION_DAYS:-7}
+  SSE_RETENTION_DAYS: ${SSE_RETENTION_DAYS:-7}
+  IDEMPOTENCY_TTL_HOURS: ${IDEMPOTENCY_TTL_HOURS:-24}
+  MAX_TRIP_DAYS: ${MAX_TRIP_DAYS:-4}
+  MAX_REQUEST_BYTES: ${MAX_REQUEST_BYTES:-1048576}
+  MEMORY_DEFAULT_ENABLED: ${MEMORY_DEFAULT_ENABLED:-false}
+  MEMORY_POLICY_VERSION: ${MEMORY_POLICY_VERSION:-memory-policy-v1}
+  MEMORY_PREFERENCE_TTL_DAYS: ${MEMORY_PREFERENCE_TTL_DAYS:-90}
+  MEMORY_SEMANTIC_TTL_DAYS: ${MEMORY_SEMANTIC_TTL_DAYS:-365}
+  MEMORY_EPISODIC_TTL_DAYS: ${MEMORY_EPISODIC_TTL_DAYS:-180}
+  MEMORY_RETENTION_DAYS: ${MEMORY_RETENTION_DAYS:-365}
+  LLM_PROVIDER: ${LLM_PROVIDER:-deterministic_local}
+  LLM_BASE_URL: ${LLM_BASE_URL:-}
+  LLM_API_KEY: ${LLM_API_KEY:-}
+  LLM_MODEL: ${LLM_MODEL:-}
+  LLM_TIMEOUT_SECONDS: ${LLM_TIMEOUT_SECONDS:-20}
+  LLM_MAX_CALLS_PER_TASK: ${LLM_MAX_CALLS_PER_TASK:-2}
+  LLM_MAX_OUTPUT_TOKENS: ${LLM_MAX_OUTPUT_TOKENS:-2000}
+  LLM_MAX_TOTAL_TOKENS_PER_TASK: ${LLM_MAX_TOTAL_TOKENS_PER_TASK:-8000}
+  MAP_PROVIDER: ${MAP_PROVIDER:-local_demo}
+  AMAP_API_KEY: ${AMAP_API_KEY:-}
+  WEATHER_PROVIDER: ${WEATHER_PROVIDER:-local_demo}
+  OPEN_METEO_BASE_URL: ${OPEN_METEO_BASE_URL:-https://api.open-meteo.com/v1}
+  RAG_PROVIDER: ${RAG_PROVIDER:-local}
+  RAG_ADMIN_TOKEN: ${RAG_ADMIN_TOKEN:-}
+  RAGFLOW_BASE_URL: ${RAGFLOW_BASE_URL:-}
+  RAGFLOW_API_KEY: ${RAGFLOW_API_KEY:-}
+  RAGFLOW_DATASET_ID: ${RAGFLOW_DATASET_ID:-}
+  RAGFLOW_ASSISTANT_ID: ${RAGFLOW_ASSISTANT_ID:-}
+  RAGFLOW_TIMEOUT_SECONDS: ${RAGFLOW_TIMEOUT_SECONDS:-12}
+  MAX_RAG_DOCUMENTS: ${MAX_RAG_DOCUMENTS:-2000}
+  MAX_RAG_CHUNKS: ${MAX_RAG_CHUNKS:-20000}
+  MAX_RAG_CHUNK_CHARS: ${MAX_RAG_CHUNK_CHARS:-1000}
+  WORKER_POLL_INTERVAL: ${WORKER_POLL_INTERVAL:-0.25}
+  WORKER_LEASE_SECONDS: ${WORKER_LEASE_SECONDS:-30}
+  WORKER_MAX_ATTEMPTS: ${WORKER_MAX_ATTEMPTS:-3}
+  WORKER_TASK_TIMEOUT_SECONDS: ${WORKER_TASK_TIMEOUT_SECONDS:-120}
+  WORKER_CLEANUP_INTERVAL_SECONDS: ${WORKER_CLEANUP_INTERVAL_SECONDS:-60}
+  SSE_HEARTBEAT_SECONDS: ${SSE_HEARTBEAT_SECONDS:-15}
+  TOOL_CONCURRENCY: ${TOOL_CONCURRENCY:-3}
+  TOOL_TIMEOUT_SECONDS: ${TOOL_TIMEOUT_SECONDS:-8}
+  TOOL_CACHE_TTL_SECONDS: ${TOOL_CACHE_TTL_SECONDS:-900}
+  TOOL_CACHE_MAX_ENTRIES: ${TOOL_CACHE_MAX_ENTRIES:-1000}
+  PROPOSAL_TTL_SECONDS: ${PROPOSAL_TTL_SECONDS:-3600}
+  API_IP_RATE_LIMIT_PER_MINUTE: ${API_IP_RATE_LIMIT_PER_MINUTE:-300}
+  AUTH_RATE_LIMIT_PER_MINUTE: ${AUTH_RATE_LIMIT_PER_MINUTE:-10}
+  AUTH_RATE_LIMIT_PER_HOUR: ${AUTH_RATE_LIMIT_PER_HOUR:-60}
+  TASK_WRITE_RATE_LIMIT_PER_MINUTE: ${TASK_WRITE_RATE_LIMIT_PER_MINUTE:-20}
+  TASK_WRITE_RATE_LIMIT_PER_HOUR: ${TASK_WRITE_RATE_LIMIT_PER_HOUR:-100}
+  PROPOSAL_WRITE_RATE_LIMIT_PER_MINUTE: ${PROPOSAL_WRITE_RATE_LIMIT_PER_MINUTE:-20}
+  MEMORY_WRITE_RATE_LIMIT_PER_MINUTE: ${MEMORY_WRITE_RATE_LIMIT_PER_MINUTE:-60}
+  RAG_SEARCH_RATE_LIMIT_PER_MINUTE: ${RAG_SEARCH_RATE_LIMIT_PER_MINUTE:-60}
+  RAG_SEARCH_IP_RATE_LIMIT_PER_MINUTE: ${RAG_SEARCH_IP_RATE_LIMIT_PER_MINUTE:-120}
+  RAG_ADMIN_RATE_LIMIT_PER_MINUTE: ${RAG_ADMIN_RATE_LIMIT_PER_MINUTE:-20}
+  SSE_RECONNECT_RATE_LIMIT_PER_MINUTE: ${SSE_RECONNECT_RATE_LIMIT_PER_MINUTE:-30}
+
+services:
+  api:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    environment: *backend-environment
+    ports:
+      - "${API_PORT:-8000}:8000"
+    volumes:
+      - travel_data:/data
+    restart: unless-stopped
+    stop_grace_period: 30s
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health', timeout=3)"
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 10s
+
+  # Always starts as a separate process by default, so selecting any profile
+  # cannot create an inline-worker + standalone-worker duplicate pair.
+  worker:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    command: ["python", "-m", "app.worker"]
+    environment:
+      <<: *backend-environment
+      INLINE_WORKER: "false"
+    volumes:
+      - travel_data:/data
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+    stop_grace_period: 30s
+
+  postgres:
+    profiles: ["postgres"]
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-travel}
+      # Local-only Compose default; override with a secret in any shared/production host.
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-travel-local-demo-only}
+      POSTGRES_DB: ${POSTGRES_DB:-travel_assistant}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  api-postgres:
+    profiles: ["postgres"]
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    environment:
+      <<: *backend-environment
+      # Empty DATABASE_URL lets Settings encode DB_PASSWORD safely via URL.create.
+      DATABASE_URL: ${POSTGRES_DATABASE_URL:-}
+      DB_HOST: postgres
+      DB_PORT: "5432"
+      DB_USER: ${POSTGRES_USER:-travel}
+      DB_PASSWORD: ${POSTGRES_PASSWORD:-travel-local-demo-only}
+      DB_NAME: ${POSTGRES_DB:-travel_assistant}
+      INLINE_WORKER: "false"
+    ports:
+      - "${API_POSTGRES_PORT:-8001}:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+    stop_grace_period: 30s
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health', timeout=3)"
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 10s
+
+  worker-postgres:
+    profiles: ["postgres"]
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    command: ["python", "-m", "app.worker"]
+    environment:
+      <<: *backend-environment
+      DATABASE_URL: ${POSTGRES_DATABASE_URL:-}
+      DB_HOST: postgres
+      DB_PORT: "5432"
+      DB_USER: ${POSTGRES_USER:-travel}
+      DB_PASSWORD: ${POSTGRES_PASSWORD:-travel-local-demo-only}
+      DB_NAME: ${POSTGRES_DB:-travel_assistant}
+      INLINE_WORKER: "false"
+    depends_on:
+      api-postgres:
+        condition: service_healthy
+    restart: unless-stopped
+    stop_grace_period: 30s
+
+volumes:
+  travel_data:
+  postgres_data:

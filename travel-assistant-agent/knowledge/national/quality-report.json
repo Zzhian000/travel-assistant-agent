@@ -1,0 +1,191 @@
+{
+  "validation": {
+    "valid": true,
+    "errors": [],
+    "total": 1304,
+    "draft_count": 1304,
+    "approved_count": 0
+  },
+  "counts": {
+    "key_city": 62,
+    "mct_5a": 358,
+    "mct_industry": 142,
+    "mct_leisure": 204,
+    "mct_resort": 85,
+    "mct_ski": 26,
+    "museum": 327,
+    "national_park": 5,
+    "region": 34,
+    "unesco": 61
+  },
+  "expected_counts": {
+    "mct_5a": 358,
+    "mct_resort": 85,
+    "mct_leisure": 204,
+    "mct_ski": 26,
+    "mct_industry": 142,
+    "museum": 327,
+    "unesco": 61,
+    "national_park": 5,
+    "region": 34,
+    "key_city": 62
+  },
+  "province_coverage": [
+    "11",
+    "12",
+    "13",
+    "14",
+    "15",
+    "21",
+    "22",
+    "23",
+    "31",
+    "32",
+    "33",
+    "34",
+    "35",
+    "36",
+    "37",
+    "41",
+    "42",
+    "43",
+    "44",
+    "45",
+    "46",
+    "50",
+    "51",
+    "52",
+    "53",
+    "54",
+    "61",
+    "62",
+    "63",
+    "64",
+    "65",
+    "71",
+    "81",
+    "82"
+  ],
+  "resource_province_coverage": [
+    "11",
+    "12",
+    "13",
+    "14",
+    "15",
+    "21",
+    "22",
+    "23",
+    "31",
+    "32",
+    "33",
+    "34",
+    "35",
+    "36",
+    "37",
+    "41",
+    "42",
+    "43",
+    "44",
+    "45",
+    "46",
+    "50",
+    "51",
+    "52",
+    "53",
+    "54",
+    "61",
+    "62",
+    "63",
+    "64",
+    "65",
+    "82"
+  ],
+  "source_fetches": {
+    "fetched_at": "2026-12-25T06:17:24Z",
+    "retrieved_at": "2026-12-25T06:09:30Z",
+    "mct_directories": {},
+    "mct_categories": {
+      "4": {
+        "file": "raw/mct_4.json",
+        "sha256": "1cbd1e6270f1fc5ab252d48b260195222f99fac6228b0b7732911ce5d6b50625",
+        "records": 358,
+        "reported_total": 358
+      },
+      "56": {
+        "file": "raw/mct_56.json",
+        "sha256": "5c45253e5ac987792b2d2bc0718a98e094229cfed4e5eef14f034abf2f5a3f37",
+        "records": 85,
+        "reported_total": 85
+      },
+      "49": {
+        "file": "raw/mct_49.json",
+        "sha256": "25fdd12675479987bb50adcb7efc3967dcd718596cfab2ad859718f4bc18150c",
+        "records": 54,
+        "reported_total": 54
+      },
+      "50": {
+        "file": "raw/mct_50.json",
+        "sha256": "c6c6928a097cdc5c0dc89247f81cf01ad24f7ebf2bbf69e7b00ade9a29c6123f",
+        "records": 57,
+        "reported_total": 57
+      },
+      "60": {
+        "file": "raw/mct_60.json",
+        "sha256": "c70cf5516b341a597ffe1b15bab5281b53b2f702f896fe41dd6be8d1edabed74",
+        "records": 53,
+        "reported_total": 53
+      },
+      "61": {
+        "file": "raw/mct_61.json",
+        "sha256": "6a7397dab3403dc2a0f14cb46f27ea8098e4e04f3d3f1ebe9bbe0dd2de6007b3",
+        "records": 40,
+        "reported_total": 40
+      },
+      "51": {
+        "file": "raw/mct_51.json",
+        "sha256": "9f6398d851b0da09381c8884e72823f3a4e213f52de5496f64e919d9f6b05ea1",
+        "records": 12,
+        "reported_total": 12
+      },
+      "52": {
+        "file": "raw/mct_52.json",
+        "sha256": "ab3d052931eb46617254c4622e7dcb00b3dd10586530ffdfcf5a3e4eb4325534",
+        "records": 7,
+        "reported_total": 7
+      },
+      "59": {
+        "file": "raw/mct_59.json",
+        "sha256": "798646daee1be06fbc65df0b65db936cdd9850b30f114a6ab7c4cd5f65394052",
+        "records": 7,
+        "reported_total": 7
+      },
+      "54": {
+        "file": "raw/mct_54.json",
+        "sha256": "c06f2dd23973b05284c65e605aad7e558513affc015a4c4829108bf1446cc2f2",
+        "records": 142,
+        "reported_total": 142
+      }
+    },
+    "ncha_museums": {
+      "file": "raw/ncha_museums_2025.json",
+      "sha256": "0f87c8c2fa1d1476b06f98d2500c7e6089f242002975dfe075864d7afb604885",
+      "records": 327,
+      "reported_total": 327
+    },
+    "unesco": {
+      "file": "raw/unesco_whc001_cn.json",
+      "sha256": "75b3057099c84395b7c289b00c1a47c02bc3b3279943f9bfd053723d9be239af",
+      "records": 61
+    },
+    "chinaciv_mapping": {
+      "file": "raw/chinaciv_wonders.json",
+      "sha256": "ec661f2f369f1ec4ceb23d183d56fa6596c0f85a2c901fde349ed244fdc448cf",
+      "national_parks": 5,
+      "unesco": 61
+    },
+    "mct_directory": {
+      "file": "raw/mct_directory.json",
+      "sha256": "b071f089565ae722177e33f77ee4235cbfeff402e39d9ca1dc36066d98832e33"
+    }
+  }
+}
