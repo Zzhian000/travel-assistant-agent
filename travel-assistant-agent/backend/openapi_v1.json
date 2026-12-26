@@ -3858,6 +3858,12 @@
           "title": {
             "type": "string"
           },
+          "summary": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "days": {
             "type": "array",
             "items": {
@@ -4088,6 +4094,34 @@
                 "type": "null"
               }
             ]
+          },
+          "image_url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 2048
+          },
+          "image_thumb_url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 2048
+          },
+          "image_credit": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 200
+          },
+          "image_source_url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 2048
           }
         }
       },

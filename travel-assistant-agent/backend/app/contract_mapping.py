@@ -549,6 +549,10 @@ def itinerary_plan_contract(
                         city_code=city_code,
                         address=None,
                         location=None,
+                        image_url=raw_item.get("image_url"),
+                        image_thumb_url=raw_item.get("image_thumb_url"),
+                        image_credit=raw_item.get("image_credit"),
+                        image_source_url=raw_item.get("image_source_url"),
                     ),
                     locked=bool(raw_item.get("locked")),
                     evidence_ids=[str(ev_id)] if ev_id else [],
@@ -607,10 +611,18 @@ def itinerary_plan_contract(
     refs = list(
         dict.fromkeys(
             [
-                str(item.get("evidence_id"))
-                for day in snapshot.get("days") or []
-                for item in day.get("items") or []
-                if item.get("evidence_id")
+                *[
+                    str(item.get("evidence_id"))
+                    for day in snapshot.get("days") or []
+                    for item in day.get("items") or []
+                    if item.get("evidence_id")
+                ],
+                *[
+                    str(item.get("evidence_id"))
+                    for item in snapshot.get("evidence") or []
+                    if isinstance(item, dict) and item.get("evidence_id")
+                ],
+                *[str(item) for item in snapshot.get("evidence_ids") or [] if item],
             ]
         )
     )
@@ -619,6 +631,9 @@ def itinerary_plan_contract(
         trip_id=str(snapshot.get("trip_id") or ""),
         brief_version=brief_version,
         title=str(snapshot.get("title") or "旅行计划"),
+        summary=(
+            str((snapshot.get("generation") or {}).get("overall_suggestions") or "").strip() or None
+        ),
         days=days,
         budget_summary=_budget_summary(snapshot.get("budget") or {}),
         evidence_refs=refs,

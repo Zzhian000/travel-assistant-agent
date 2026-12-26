@@ -21,6 +21,7 @@ from .database import begin_write_transaction, iso_utc, utcnow
 from .orm import EvidenceItem, ToolCache
 from .security import new_id
 from .textutil import sha256_json, sha256_text
+from .unsplash_service import UnsplashService
 
 DEMO_CATALOG: dict[str, list[dict[str, Any]]] = {
     "杭州": [
@@ -50,6 +51,7 @@ def suppress_sensitive_http_client_logging() -> None:
     """Prevent HTTP clients from logging request URLs that may contain API keys."""
     for logger_name in ("httpx", "httpcore", "httpx2", "httpcore2"):
         logging.getLogger(logger_name).setLevel(logging.WARNING)
+
 
 ROUTE_MODE_MAP = {
     "walking": "walking",
@@ -388,6 +390,72 @@ class ProviderHub:
             must_visit,
             cache_context=cache_context,
         )
+
+    def enrich_places_with_photos(
+        self,
+        selected_days: list[list[dict[str, Any]]],
+        destination: str,
+    ) -> list[list[dict[str, Any]]]:
+        """Attach optional Unsplash photos to selected places without blocking planning."""
+
+        if self.settings.app_mode != "live":
+            return selected_days
+        if self.settings.unsplash_access_key is None:
+            self.budget.record_warning(
+                "UNSPLASH_ACCESS_KEY 未配置，景点卡片暂不显示 Unsplash 图片。"
+            )
+            return selected_days
+        service = UnsplashService(self.settings)
+        if not service.enabled:
+            return selected_days
+        seen: set[str] = set()
+        cache_context = {
+            **self._cache_context(),
+            "provider_version": "unsplash-api-v1",
+        }
+        for day in selected_days:
+            for candidate in day:
+                evidence_id = str(candidate.get("evidence_id") or "")
+                if not evidence_id or evidence_id in seen:
+                    continue
+                seen.add(evidence_id)
+                if len(seen) > 8:
+                    break
+                name = str(candidate.get("name") or "").strip()
+                if not name:
+                    continue
+                queries = [
+                    " ".join(part for part in (name, destination, "China landmark") if part),
+                    name,
+                ]
+                photo: dict[str, Any] | None = None
+                error: Exception | None = None
+                for query in queries:
+                    try:
+                        cached, _hit = self._cached_call(
+                            "unsplash:photo",
+                            {"query": query, "per_page": 1},
+                            lambda current=query: service.get_photo(current) or {},
+                            cache_context={**cache_context, "query": query},
+                        )
+                        if isinstance(cached, dict) and cached.get("image_url"):
+                            photo = cached
+                            break
+                    except Exception as exc:  # noqa: BLE001 - photo failure is non-blocking
+                        error = exc
+                        continue
+                if photo:
+                    candidate.update(photo)
+                elif error is not None:
+                    self._record_error("unsplash", error)
+                    self.budget.record_warning(
+                        "Unsplash 图片暂不可用，景点卡片保留文字信息并继续使用。"
+                    )
+                if len(seen) >= 8:
+                    break
+            if len(seen) >= 8:
+                break
+        return selected_days
 
     def _local_discover(
         self,

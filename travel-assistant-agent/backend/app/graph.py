@@ -4,6 +4,7 @@ import copy
 import queue
 import re
 import threading
+import time
 from concurrent.futures import FIRST_COMPLETED, wait
 from datetime import datetime, timedelta
 from typing import Any, TypedDict
@@ -20,8 +21,13 @@ from .memory_service import (
     create_memory_in_session,
     retrieve_context_memories,
 )
+from .multi_agent import (
+    MultiAgentError,
+    MultiAgentTripPlanner,
+    create_multi_agent_planner,
+)
 from .orm import EvidenceItem, Memory, TaskRow
-from .providers import ProviderHub, requested_route_mode
+from .providers import LLMPlanResult, ProviderHub, requested_route_mode
 from .schemas import MemoryCreate
 from .security import new_id
 from .validation import (
@@ -77,6 +83,7 @@ class TripGraphState(TypedDict, total=False):
     error_code: str | None
     error_message: str | None
     llm_result: dict[str, Any]
+    multi_agent_context: dict[str, Any] | None
     metrics: dict[str, Any]
 
 
@@ -152,6 +159,11 @@ class GraphRuntime:
             trip_id=task.trip_id,
             task_id=task.task_id,
             budget=self.budget,
+        )
+        self.multi_agent: MultiAgentTripPlanner | None = (
+            create_multi_agent_planner(settings)
+            if settings.provider_summary()["multi_agent"]["active"]
+            else None
         )
 
     def _validate_lease(self, fresh: TaskRow | None, now: datetime) -> None:
@@ -337,6 +349,14 @@ class GraphRuntime:
             },
         }
 
+    def close(self) -> None:
+        if self.multi_agent is None:
+            return
+        try:
+            self.multi_agent.close()
+        except Exception:  # noqa: BLE001 - cleanup must not mask task outcome
+            return
+
 
 def _evidence_rows(session: Session, evidence_ids: list[str]) -> list[dict[str, Any]]:
     if not evidence_ids:
@@ -359,7 +379,50 @@ def _select_candidates_for_day(
     dates = list(brief.get("dates") or trip_dates(brief))
     by_id = {candidate["evidence_id"]: candidate for candidate in candidates}
     hub = runtime.provider_hub
-    llm = hub.maybe_plan_with_llm(brief=brief, candidates=candidates, dates=dates)
+    llm: LLMPlanResult | None = None
+    agent_day_details: list[dict[str, Any]] = []
+    overall_suggestions = ""
+    multi_agent_context = state.get("multi_agent_context")
+    if multi_agent_context and runtime.multi_agent is not None:
+        reservation = _reserve_multi_agent_budget(runtime, model_calls=1, tool_calls=0)
+        started = time.perf_counter()
+        success = False
+        try:
+            if reservation is None:
+                raise MultiAgentError("PlannerAgent 模型预算不足。")
+            planner_runner = getattr(
+                runtime.multi_agent,
+                "run_planner_sync",
+                runtime.multi_agent.run_planner,
+            )
+            planner_result = planner_runner(brief, multi_agent_context)
+            choices = planner_result.selection_choices(candidates, dates)
+            agent_day_details = list(planner_result.daily_attractions)
+            overall_suggestions = planner_result.overall_suggestions
+            llm = LLMPlanResult(
+                provider="hello_agents_multi_agent",
+                status="sourced",
+                choices=choices,
+                calls=1,
+                tokens=sum(reservation[0]),
+                latency_ms=(time.perf_counter() - started) * 1000,
+            )
+            success = True
+        except Exception as exc:  # noqa: BLE001 - fall back to the bounded direct planner
+            hub._record_error("hello_agents_planner", exc)
+            hub.metrics["warnings"].append(
+                "PlannerAgent 执行失败，已回退到现有受约束模型规划器；未暴露原始错误。"
+            )
+        finally:
+            if reservation is not None:
+                _finish_multi_agent_budget(
+                    runtime,
+                    reservation,
+                    success=success,
+                    latency_ms=(time.perf_counter() - started) * 1000,
+                )
+    if llm is None:
+        llm = hub.maybe_plan_with_llm(brief=brief, candidates=candidates, dates=dates)
     llm_info = {
         "provider": llm.provider,
         "status": llm.status,
@@ -368,11 +431,15 @@ def _select_candidates_for_day(
         "latency_ms": round(llm.latency_ms, 2),
         "error": llm.warning,
     }
+    if agent_day_details:
+        llm_info["agent_day_details"] = agent_day_details
+    if overall_suggestions:
+        llm_info["overall_suggestions"] = overall_suggestions
     if llm.warning:
         hub.metrics["warnings"].append(llm.warning)
     must_names = {str(name).strip().lower() for name in brief.get("must_visit") or []}
     llm_valid = (
-        llm.provider == "openai_compatible"
+        llm.provider in {"openai_compatible", "hello_agents_multi_agent"}
         and llm.status == "sourced"
         and len(llm.choices) == len(dates)
         and [choice.get("date") for choice in llm.choices] == dates
@@ -433,10 +500,10 @@ def _select_candidates_for_day(
                     )
                     if not already and len(day) < capacity + 2:
                         day.append(candidate)
-        if llm_info["provider"] == "openai_compatible":
+        if llm_info["provider"] in {"openai_compatible", "hello_agents_multi_agent"}:
             llm_info["status"] = "fallback_validation_failed"
             hub.metrics["warnings"].append(
-                "模型候选选择未通过确定性约束校验，改用本地确定性选择器。"
+                "规划 Agent/模型候选选择未通过确定性约束校验，改用本地确定性选择器。"
             )
     return selected_days, llm_info
 
@@ -482,6 +549,10 @@ def _schedule_day(
             ),
             "provider": candidate.get("provider"),
             "evidence_status": candidate.get("status"),
+            "image_url": candidate.get("image_url"),
+            "image_thumb_url": candidate.get("image_thumb_url"),
+            "image_credit": candidate.get("image_credit"),
+            "image_source_url": candidate.get("image_source_url"),
             "accessibility_features": candidate.get("accessibility_features"),
             "dietary_tags": candidate.get("dietary_tags"),
         }
@@ -524,6 +595,11 @@ def _make_plan(
 ) -> dict[str, Any]:
     brief = state["brief"]
     dates = list(brief.get("dates") or trip_dates(brief))
+    agent_days = {
+        str(detail.get("date")): detail
+        for detail in llm_info.get("agent_day_details") or []
+        if isinstance(detail, dict) and detail.get("date")
+    }
     days: list[dict[str, Any]] = []
     for index, (date_value, items) in enumerate(zip(dates, selected_days, strict=True), start=1):
         day, _ = _schedule_day(
@@ -533,6 +609,22 @@ def _make_plan(
             brief=brief,
             hub=runtime.provider_hub,
         )
+        detail = agent_days.get(date_value) or {}
+        description = str(detail.get("description") or "").strip()
+        hotel = detail.get("hotel") if isinstance(detail.get("hotel"), dict) else {}
+        hotel_name = str(hotel.get("name") or "").strip()
+        meals = [
+            str(meal.get("name") or "").strip()
+            for meal in detail.get("meals") or []
+            if isinstance(meal, dict) and str(meal.get("name") or "").strip()
+        ]
+        summary_parts = [
+            description,
+            f"住宿建议：{hotel_name}" if hotel_name else "",
+            f"餐饮建议：{'、'.join(meals[:4])}" if meals else "",
+        ]
+        day["title"] = f"第 {index} 天" + (f" · {description[:32]}" if description else "")
+        day["summary"] = "；".join(part for part in summary_parts if part)[:500]
         days.append(day)
     return {
         "plan_id": new_id("plan"),
@@ -555,6 +647,7 @@ def _make_plan(
         "generation": {
             "planner_provider": llm_info.get("provider", "deterministic_local"),
             "planner_status": llm_info.get("status", "demo"),
+            "overall_suggestions": str(llm_info.get("overall_suggestions") or "")[:2000],
             "is_realtime": False,
         },
         "generated_at": utcnow().isoformat(),
@@ -661,6 +754,218 @@ def _apply_memory_context(
     return enriched, list(dict.fromkeys(applied))
 
 
+def _reserve_multi_agent_budget(
+    runtime: GraphRuntime,
+    *,
+    model_calls: int,
+    tool_calls: int,
+) -> tuple[list[int], int] | None:
+    model_allocations: list[int] = []
+    tool_reservations = 0
+    for _ in range(model_calls):
+        allocation = runtime.budget.reserve_model(
+            runtime.settings.llm_max_output_tokens,
+            min_output_tokens=min(64, runtime.settings.llm_max_output_tokens),
+        )
+        if allocation is None:
+            for reserved_tokens in model_allocations:
+                runtime.budget.finish(
+                    "model",
+                    success=False,
+                    tokens=reserved_tokens,
+                    reserved_tokens=reserved_tokens,
+                )
+            for _index in range(tool_reservations):
+                runtime.budget.finish("tool", success=False)
+            return None
+        model_allocations.append(allocation)
+    for _ in range(tool_calls):
+        if not runtime.budget.reserve("tool"):
+            for reserved_tokens in model_allocations:
+                runtime.budget.finish(
+                    "model",
+                    success=False,
+                    tokens=reserved_tokens,
+                    reserved_tokens=reserved_tokens,
+                )
+            for _index in range(tool_reservations):
+                runtime.budget.finish("tool", success=False)
+            return None
+        tool_reservations += 1
+    return model_allocations, tool_reservations
+
+
+def _finish_multi_agent_budget(
+    runtime: GraphRuntime,
+    reservation: tuple[list[int], int],
+    *,
+    success: bool,
+    latency_ms: float,
+) -> None:
+    model_allocations, tool_calls = reservation
+    model_latency = latency_ms / max(len(model_allocations), 1)
+    tool_latency = latency_ms / max(tool_calls, 1)
+    for reserved_tokens in model_allocations:
+        runtime.budget.finish(
+            "model",
+            success=success,
+            tokens=reserved_tokens,
+            latency_ms=model_latency,
+            reserved_tokens=reserved_tokens,
+        )
+    for _index in range(tool_calls):
+        runtime.budget.finish("tool", success=success, latency_ms=tool_latency)
+
+
+def _multi_agent_evidence(
+    runtime: GraphRuntime,
+    brief: dict[str, Any],
+    context: Any,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    hub = runtime.provider_hub
+    destination = str(brief.get("destination") or "")
+    dates = list(brief.get("dates") or trip_dates(brief))
+    avoid = {str(item).strip().casefold() for item in brief.get("avoid") or []}
+    candidates: list[dict[str, Any]] = []
+    evidence: list[dict[str, Any]] = []
+    for item in context.attractions:
+        name = str(item.get("name") or "").strip()
+        if not name or any(
+            blocked and (blocked in name.casefold() or name.casefold() in blocked)
+            for blocked in avoid
+        ):
+            continue
+        normalized = {
+            **item,
+            "destination": destination,
+            "provider": "amap_mcp",
+        }
+        ev = hub.add_evidence(
+            kind="poi",
+            provider="amap_mcp",
+            status="sourced",
+            title=name,
+            content=str(
+                item.get("address") or f"{name}；由 AttractionSearchAgent 通过高德 MCP 检索。"
+            ),
+            normalized=normalized,
+            source_record_id=item.get("place_id"),
+            applicable_dates=dates,
+            confidence=0.9,
+        )
+        candidates.append(
+            {
+                **item,
+                "evidence_id": ev["evidence_id"],
+                "category": item.get("category") or "景点",
+                "duration_minutes": int(item.get("duration_minutes") or 90),
+                "status": "sourced",
+                "provider": "amap_mcp",
+            }
+        )
+        evidence.append(ev)
+    if not candidates:
+        raise MultiAgentError("四 Agent 检索没有产生可核验景点。")
+
+    forecasts = list(context.weather_forecasts or [])
+    forecast_dates = [str(item.get("date")) for item in forecasts if item.get("date")]
+    weather_ev = hub.add_evidence(
+        kind="weather",
+        provider="amap_mcp",
+        status="sourced",
+        title=f"{destination}逐日天气（高德 MCP）",
+        content=(
+            f"WeatherQueryAgent 通过高德 MCP 查询；可用预报日期 "
+            f"{forecast_dates[0] if forecast_dates else '未知'} 至 "
+            f"{forecast_dates[-1] if forecast_dates else '未知'}。"
+        ),
+        normalized={
+            "destination": destination,
+            "forecast": [
+                {
+                    "date": item.get("date"),
+                    "weather_code": item.get("day_weather"),
+                    "temperature_max_c": item.get("day_temp"),
+                    "temperature_min_c": item.get("night_temp"),
+                    "day_weather": item.get("day_weather"),
+                    "night_weather": item.get("night_weather"),
+                    "wind_direction": item.get("wind_direction"),
+                    "wind_power": item.get("wind_power"),
+                }
+                for item in forecasts
+            ],
+        },
+        source_url=None,
+        applicable_dates=[date for date in dates if date in set(forecast_dates)] or forecast_dates,
+        confidence=0.8,
+    )
+    evidence.append(weather_ev)
+    missing_forecast_dates = [date for date in dates if date not in set(forecast_dates)]
+    if missing_forecast_dates:
+        hub.budget.record_warning(
+            "高德天气预报未覆盖全部出行日期："
+            + "、".join(missing_forecast_dates)
+            + "；缺口保持未核实。"
+        )
+
+    for hotel in list(context.hotels or [])[:8]:
+        name = str(hotel.get("name") or "").strip()
+        if not name:
+            continue
+        ev = hub.add_evidence(
+            kind="poi",
+            provider="amap_mcp",
+            status="sourced",
+            title=f"酒店：{name}",
+            content=str(hotel.get("address") or f"{name}；由 HotelAgent 通过高德 MCP 检索。"),
+            normalized={**hotel, "destination": destination, "role": "hotel"},
+            source_record_id=hotel.get("place_id"),
+            applicable_dates=dates,
+            confidence=0.8,
+        )
+        evidence.append(ev)
+    return candidates, evidence
+
+
+def _run_multi_agent_research(
+    runtime: GraphRuntime,
+    brief: dict[str, Any],
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], dict[str, Any]] | None:
+    planner = runtime.multi_agent
+    if planner is None:
+        return None
+    started = time.perf_counter()
+    reservation: tuple[list[int], int] | None = None
+    success = False
+    try:
+        planner._ensure_agents()
+        # Three specialist Agents can each perform a tool-selection call plus a
+        # result-summary call; detail enrichment is bounded to four attractions
+        # and four hotels, for at most eleven MCP calls in normal operation.
+        reservation = _reserve_multi_agent_budget(runtime, model_calls=6, tool_calls=12)
+        if reservation is None:
+            raise MultiAgentError("四 Agent 模型或工具预算不足。")
+        research_runner = getattr(planner, "run_research_sync", planner.run_research)
+        context = research_runner(brief)
+        candidates, evidence = _multi_agent_evidence(runtime, brief, context)
+        success = True
+        return candidates, evidence, context.to_dict()
+    except Exception as exc:  # noqa: BLE001 - multi-agent is an optional live enhancement
+        runtime.provider_hub._record_error("hello_agents_multi_agent", exc)
+        runtime.provider_hub.metrics["warnings"].append(
+            "四 Agent/MCP 执行失败，已无缝回退到现有高德/天气 provider；未暴露供应商错误或密钥。"
+        )
+        return None
+    finally:
+        if reservation is not None:
+            _finish_multi_agent_budget(
+                runtime,
+                reservation,
+                success=success,
+                latency_ms=(time.perf_counter() - started) * 1000,
+            )
+
+
 def run_trip_graph(
     settings: Settings,
     session: Session,
@@ -741,6 +1046,41 @@ def run_trip_graph(
     def research(state: TripGraphState) -> TripGraphState:
         started = runtime.start_node("research", "检索候选地点与天气证据")
         brief = state["brief"]
+        multi_agent_result = _run_multi_agent_research(runtime, brief)
+        if multi_agent_result is not None:
+            candidates, evidence, multi_agent_context = multi_agent_result
+            runtime.check_cancelled()
+            warnings = list(
+                dict.fromkeys(
+                    [*state.get("warnings", []), *runtime.provider_hub.metrics["warnings"]]
+                )
+            )
+            providers = settings.provider_summary()
+            runtime.sync_working_memory({**state, "evidence": evidence}, "research")
+            runtime.finish_node(
+                "research",
+                started,
+                {
+                    "agent_count": 3,
+                    "agent_roles": [
+                        "AttractionSearchAgent",
+                        "WeatherQueryAgent",
+                        "HotelAgent",
+                    ],
+                    "candidate_count": len(candidates),
+                    "evidence_count": len(evidence),
+                    "map_provider": providers["maps"]["active_provider"],
+                    "mcp_server": "amap_mcp_server",
+                },
+            )
+            return {
+                "candidates": candidates,
+                "evidence": evidence,
+                "evidence_ids": [item["evidence_id"] for item in evidence],
+                "warnings": warnings,
+                "provider_info": providers,
+                "multi_agent_context": multi_agent_context,
+            }
         # These three research dependencies are independent. Each branch owns its
         # SQLAlchemy Session so SQLite/PostgreSQL connections are never shared
         # across threads; deterministic merge order keeps output reproducible.
@@ -854,11 +1194,16 @@ def run_trip_graph(
             "evidence_ids": [item["evidence_id"] for item in evidence],
             "warnings": warnings,
             "provider_info": providers,
+            "multi_agent_context": None,
         }
 
     def planner(state: TripGraphState) -> TripGraphState:
-        started = runtime.start_node("planner", "按约束编排每日候选与路线")
+        started = runtime.start_node("planner", "PlannerAgent 整合景点、天气与酒店建议")
         selected_days, llm_info = _select_candidates_for_day(state, runtime)
+        selected_days = runtime.provider_hub.enrich_places_with_photos(
+            selected_days,
+            str(state["brief"].get("destination") or ""),
+        )
         plan = _make_plan(state, runtime, selected_days, llm_info)
         warnings = list(
             dict.fromkeys([*state.get("warnings", []), *runtime.provider_hub.metrics["warnings"]])
@@ -873,6 +1218,9 @@ def run_trip_graph(
                 "item_count": sum(len(day["items"]) for day in plan["days"]),
                 "provider": llm_info["provider"],
                 "status": llm_info["status"],
+                "agent_roles": (
+                    ["PlannerAgent"] if llm_info["provider"] == "hello_agents_multi_agent" else []
+                ),
             },
         )
         return {"plan": plan, "plan_draft": plan, "llm_result": llm_info, "warnings": warnings}
@@ -1104,6 +1452,7 @@ def run_trip_graph(
         result = dict(compiled.invoke(initial))
     except Exception as exc:
         exc.metrics = runtime.finish_metrics()
+        runtime.close()
         raise
     result["metrics"] = runtime.finish_metrics()
     if result.get("provider_info"):
@@ -1113,6 +1462,7 @@ def run_trip_graph(
         }
     if result.get("plan") and result.get("provider_info"):
         result["plan"]["provider_info"] = result["provider_info"]
+    runtime.close()
     return result, runtime.finish_metrics()
 
 
@@ -1797,8 +2147,10 @@ def run_edit_graph(
         result = dict(graph.compile().invoke(initial))
     except Exception as exc:
         exc.metrics = runtime.finish_metrics()
+        runtime.close()
         raise
     metrics = runtime.finish_metrics()
     result["metrics"] = metrics
     result.setdefault("provider_info", settings.provider_summary())
+    runtime.close()
     return result, metrics

@@ -22,7 +22,7 @@ class Settings(BaseSettings):
     )
 
     app_name: str = "Travel Assistant Agent"
-    app_version: str = "1.0.0"
+    app_version: str = "1.2.0"
     app_mode: str = "demo"
     environment: str = "development"
     public_base_url: str = "http://localhost:8000"
@@ -109,6 +109,12 @@ class Settings(BaseSettings):
     weather_provider: str = "local_demo"
     open_meteo_base_url: str = "https://api.open-meteo.com/v1"
 
+    multi_agent_enabled: bool = False
+    multi_agent_timeout_seconds: float = 35.0
+    unsplash_access_key: SecretStr | None = None
+    unsplash_base_url: str = "https://api.unsplash.com"
+    unsplash_timeout_seconds: float = 8.0
+
     cors_origins: str = "*"
     data_dir: Path = Path("./data")
 
@@ -128,6 +134,7 @@ class Settings(BaseSettings):
     @field_validator(
         "llm_api_key",
         "amap_api_key",
+        "unsplash_access_key",
         "db_password",
         mode="before",
     )
@@ -164,6 +171,7 @@ class Settings(BaseSettings):
         "public_base_url",
         "llm_base_url",
         "open_meteo_base_url",
+        "unsplash_base_url",
         mode="before",
     )
     @classmethod
@@ -207,6 +215,10 @@ class Settings(BaseSettings):
             )
         if not (1 <= self.tool_concurrency <= 8):
             raise ValueError("TOOL_CONCURRENCY must be between 1 and 8.")
+        if self.multi_agent_timeout_seconds <= 0:
+            raise ValueError("MULTI_AGENT_TIMEOUT_SECONDS must be positive.")
+        if self.unsplash_timeout_seconds <= 0:
+            raise ValueError("UNSPLASH_TIMEOUT_SECONDS must be positive.")
         if self.max_request_bytes <= 0:
             raise ValueError("MAX_REQUEST_BYTES must be positive.")
         for name in (
@@ -273,6 +285,13 @@ class Settings(BaseSettings):
             if not demo and self.weather_provider == "open_meteo" and bool(self.open_meteo_base_url)
             else "local_demo"
         )
+        multi_agent_active = (
+            not demo
+            and self.multi_agent_enabled
+            and llm_active == "openai_compatible"
+            and maps_active == "amap"
+        )
+        unsplash_active = not demo and self.unsplash_access_key is not None
         return {
             "mode": self.app_mode,
             "llm": {
@@ -290,6 +309,23 @@ class Settings(BaseSettings):
                 "configured_provider": self.weather_provider,
                 "active_provider": weather_active,
                 "status": "configured" if weather_active == "open_meteo" else "demo",
+            },
+            "multi_agent": {
+                "enabled": self.multi_agent_enabled,
+                "active": multi_agent_active,
+                "provider": "hello_agents" if multi_agent_active else "disabled",
+                "roles": [
+                    "AttractionSearchAgent",
+                    "WeatherQueryAgent",
+                    "HotelAgent",
+                    "PlannerAgent",
+                ],
+                "mcp_server": "amap_mcp_server" if multi_agent_active else None,
+            },
+            "photos": {
+                "configured_provider": "unsplash",
+                "active_provider": "unsplash" if unsplash_active else "disabled",
+                "status": "configured" if unsplash_active else "unconfigured",
             },
         }
 

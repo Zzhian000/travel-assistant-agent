@@ -143,6 +143,10 @@ data class ItineraryItem(
     val tags: List<String> = emptyList(),
     val locked: Boolean = false,
     val transitAfter: TransitLeg? = null,
+    val imageUrl: String? = null,
+    val imageThumbUrl: String? = null,
+    val imageCredit: String? = null,
+    val imageSourceUrl: String? = null,
 )
 
 @Serializable

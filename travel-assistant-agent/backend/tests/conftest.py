@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import uuid
 from collections.abc import Iterator
 from pathlib import Path
@@ -10,6 +11,11 @@ from fastapi.testclient import TestClient
 
 from app.config import Settings
 from app.main import create_app
+
+# Production and the local developer .env enable the four-Agent runtime. Tests
+# keep it opt-in so provider mocks remain deterministic unless a test explicitly
+# exercises the multi-Agent path.
+os.environ.setdefault("MULTI_AGENT_ENABLED", "false")
 
 
 @pytest.fixture

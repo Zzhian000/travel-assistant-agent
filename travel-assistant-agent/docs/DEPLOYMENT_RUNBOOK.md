@@ -57,6 +57,13 @@ LLM_MODEL=<模型名>
 MAP_PROVIDER=amap
 AMAP_API_KEY=<高德 Web 服务 Key>
 WEATHER_PROVIDER=open_meteo
+MULTI_AGENT_ENABLED=true
+MULTI_AGENT_TIMEOUT_SECONDS=45
+LLM_MAX_CALLS_PER_TASK=8
+LLM_MAX_TOTAL_TOKENS_PER_TASK=24000
+MAX_TOOL_CALLS=24
+WORKER_TASK_TIMEOUT_SECONDS=180
+UNSPLASH_ACCESS_KEY=<可选项；未配置时关闭景点图片>
 ```
 
 `docker-compose.prod.yml` 强制 `APP_MODE=live`、
@@ -129,10 +136,13 @@ curl -fsS "https://${DOMAIN}/api/v1/ready"
 上线验收时 `/ready` 必须是 `status=ready`、`degraded=false`。该检查只证明供应商配置与基础
 服务就绪；真实地图、天气与 LLM 还需运行 `backend/scripts/remote_live_smoke.py`
 验收。LLM 不可达时任务会成功回退但必须显示 `degraded=true`，不能当作模型规划成功。
+`/ready` 中的 `multi_agent` 应为 `ok`；`photos` 在配置 Unsplash Access Key 后为 `ok`，未配置时为 `skipped` 且不影响服务就绪。
 
 ## 4. 真实 Provider 验收
 
 - LLM、高德、Open-Meteo 各进行小流量 Live 请求并记录脱敏延迟与错误码；
+- 验证四个 Agent 共享同一高德 MCP Server：景点搜索、天气查询、酒店推荐均来自 `amap_*` 工具；PlannerAgent 只使用候选证据 ID；
+- 配置 `UNSPLASH_ACCESS_KEY` 后验证图片 URL、摄影师署名与来源链接；未配置或 Unsplash 失败时不得阻断行程；
 - Android 真机完成匿名注册、首次规划、SSE、编辑确认 v2、记忆与清除。
 
 ## 5. 自动监控与告警

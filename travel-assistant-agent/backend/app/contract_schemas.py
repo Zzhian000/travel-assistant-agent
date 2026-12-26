@@ -378,6 +378,10 @@ class PlanPlace(ContractModel):
     city_code: str
     address: str | None = None
     location: GeoPoint | None = None
+    image_url: str | None = Field(default=None, max_length=2048)
+    image_thumb_url: str | None = Field(default=None, max_length=2048)
+    image_credit: str | None = Field(default=None, max_length=200)
+    image_source_url: str | None = Field(default=None, max_length=2048)
 
 
 class CostRange(ContractModel):
@@ -492,6 +496,7 @@ class ItineraryPlan(ContractModel):
     trip_id: str
     brief_version: int = Field(ge=1)
     title: str
+    summary: str | None = None
     days: list[PlanDay]
     budget_summary: BudgetSummary
     evidence_refs: list[str]

@@ -1,8 +1,8 @@
 # 旅行规划agent 上线架构
 
-> 版本：v1.2｜日期：2026-12-26
+> 版本：v1.2.0｜日期：2026-12-26
 > 适用端：Android（Jetpack Compose）
-> 服务端：FastAPI + LangGraph + PostgreSQL
+> 服务端：FastAPI + LangGraph + HelloAgents 4 Agent + AMap MCP + PostgreSQL
 
 ## 1. 总体架构
 
@@ -23,24 +23,32 @@ FastAPI API
 独立 TaskWorker
   ├─ 首次规划工作流
   ├─ 局部编辑工作流
-  ├─ 高德 POI / 路线
-  ├─ Open-Meteo 天气
+  ├─ AttractionSearchAgent ─┐
+  ├─ WeatherQueryAgent ─────┼─ 共享 amap_mcp_server（MCP stdio）
+  ├─ HotelAgent ────────────┘
+  ├─ PlannerAgent：受约束行程编排
+  ├─ 高德 POI / 路线、Open-Meteo 备用天气
+  ├─ Unsplash 景点图片（可选）
   ├─ 确定性预算与校验
-  └─ OpenAI-compatible LLM
+  └─ OpenAI-compatible LLM（失败时确定性回退）
 ```
 
-系统只有一个旅行规划 Agent，内部是两条固定状态机工作流：
+当前核心由四个旅行规划 Agent 协作完成首次规划：`AttractionSearchAgent` 搜索景点、`WeatherQueryAgent` 查询天气、`HotelAgent` 推荐酒店、`PlannerAgent` 整合前三者结果与用户约束。前三个 Agent 共享同一个本地固定版 `amap_mcp_server`；PlannerAgent 不持有工具。局部编辑仍由现有受约束工作流承担，不另算第五个 Agent。
+
+系统保留两条固定状态机工作流：
 
 1. 首次规划：intake → clarify → context_build → research → planner → validate → repair → budget → finalize。
 2. 局部编辑：edit_intake → context_build → edit_apply → validate → repair → budget → finalize。
 
 ## 2. 工具与证据
 
-Live 模式包含三类外部能力：
+Live 模式包含以下能力：
 
-- 高德 Web 服务：POI、坐标与路线；
-- Open-Meteo：天气；
-- OpenAI-compatible LLM：在结构化候选内做有限的每日编排。
+- HelloAgents 四 Agent：景点搜索专家、天气查询专家、酒店推荐专家、行程规划专家；
+- 高德 MCP：`amap_maps_text_search`、`amap_maps_weather`、`amap_maps_search_detail` 等 16 个展开工具，服务端固定依赖 `hello-agents==0.2.9`、`fastmcp==2.14.7`、`mcp==1.30.0`；
+- 高德 Web 服务与 Open-Meteo：路线计算与 Agent/MCP 不可用时的备用天气；
+- OpenAI-compatible LLM：驱动工具 Agent 和 PlannerAgent，输入输出仍受 Schema、证据和调用预算约束；
+- Unsplash Search Photos API：仅在服务端配置 `UNSPLASH_ACCESS_KEY` 后为已选景点返回图片 URL、缩略图、摄影师与来源链接。
 
 预算、时间窗、锁定项、必去/避开、路线衔接、来源存在性与版本提交均由确定性代码判断。
 
@@ -48,18 +56,19 @@ Live 模式包含三类外部能力：
 
 ## 3. LLM 调用
 
-- LLM 只在首次规划中执行候选选择；
-- 输入为旅行简报、日期和结构化 POI 候选；
-- 输出必须为 JSON，只能引用候选 `evidence_id`；
+- 景点、天气、酒店三个专家并发检索并共享高德 MCP；完成后 PlannerAgent 整合结构化结果与用户简报；
+- PlannerAgent 输出的景点名称必须映射到已获得的候选证据，坐标、价格、酒店与天气事实只能来自 MCP/Provider，不能由模型凭空补齐；
+- 找不到有效映射、日期不完整、必去项缺失或 JSON 无效时，回退现有受约束模型选择器；仍失败则使用确定性选择器；
 - 模型不能补充候选之外的景点、价格、开放时间或路线；
 - 超时、异常、坏 JSON、日期缺失、必去项缺失或约束校验失败时，回退到确定性选择器；
 - 任务记录 `planner_provider`、`planner_status`、Token、延迟、错误类型与降级状态。
 
 默认预算：
 
-- 单次输出 2,000 tokens；
-- 单任务总预算 8,000 tokens；
-- 单任务模型调用上限 2 次；
+- 单次输出上限 2,000 tokens；
+- 单任务总预算 24,000 tokens；
+- 单任务模型调用上限默认 8 次（四个 Agent 的规划与总结调用）；
+- 单任务工具调用上限默认 24 次；
 - 单次请求超时 20 秒。
 
 ## 4. 局部编辑
@@ -100,14 +109,17 @@ Live 模式包含三类外部能力：
 - llm
 - maps
 - weather
+- multi_agent（非阻断，展示四 Agent 是否启用）
+- photos（非阻断，展示 Unsplash 是否配置）
 
 Live 缺少必需配置时返回 `503`。运行时 LLM 或其他 Provider 失败时，任务显式标记降级，不伪造成功结果。
 
 ## 8. 安全边界
 
-- Provider 密钥仅存在于服务端环境变量；
-- APK 不包含模型、地图、数据库或签名密钥；
+- Provider 密钥仅存在于服务端环境变量；Unsplash Access Key 不下发 APK；
+- APK 不包含模型、地图、Unsplash、数据库或签名密钥；
 - 日志不记录请求 URL 中的 Key、原始敏感正文或认证令牌；
 - 不执行下单、支付、购票或预订；
-- 不提供图片生成、行程长图导出、PDF 导出或图片分享；
+- 不提供 AI 图片生成、行程长图导出、PDF 导出或图片分享；Unsplash 仅用于景点实拍图检索与署名展示；
+- 产品只提供 Android APK，不维护 Vue/Web 端；
 - 所有静态配置与动态结果均显式区分，不把演示数据冒充实时数据。

@@ -3,6 +3,8 @@
 > 给 FastAPI 与 Android 的一页式开工说明｜2026-12-25  
 > 机器可读事实源：[api-v1.yaml](api-v1.yaml)｜设计与边界：[launch-v1.md](../architecture/launch-v1.md)、[memory.md](../architecture/memory.md)
 
+> **v1.2.0 兼容扩展**：公共路径与请求/响应核心字段保持 v1 兼容；`PlanPlace` 新增可选 `image_url`、`image_thumb_url`、`image_credit`、`image_source_url`，缺省或 `null` 时 Android 维持原有文字布局。`/ready` 新增非阻断的 `multi_agent`、`photos` 检查，以及 `capabilities.multi_agent/agent_count/agent_roles/mcp_style/photos`；没有新增公开 HTTP 路径。四 Agent、共享高德 MCP 与 Unsplash 均在服务端执行。
+
 ## 1. 先冻结的 10 个不可变约定
 
 1. **模式由部署固定**：`APP_MODE=demo` 默认无 Key 可跑，所有结果标演示来源；`APP_MODE=live` 用真实 provider，缺必需依赖时 `/ready` 为 503，不静默拿 seed 冒充实时。响应中的 `mode/degraded/status` 必须如实填写。
@@ -67,7 +69,7 @@ generating -> ready -> confirmed
 | `DELETE /memories?confirm=true` | Bearer + Idem | 200 | 清全部长期记忆；立即不可召回并后台物理清 | 收到回执后刷新记忆页；另行提示工作/行程数据仍在 |
 | `PATCH/DELETE /memories/{memory_id}` | Bearer + Idem；PATCH +If-Match | 200 / 204 | 编辑递增 revision；删除幂等且不可召回；删除同时清除/脱敏含正文的幂等响应，原键重放不得回显 | 编辑冲突 412 时拉最新；删除后移出本地缓存 |
 | `DELETE /sessions/{session_id}` | 有效 Bearer + Idem | 200 | 仅有效未过期/未吊销凭据可执行破坏性清除；全 scope 逻辑清除、吊销凭据、写删除回执 | 收到回执后删除 `assistant_state.enc` 并清空 `TokenVault` 密文与 Keystore 密钥；失败进入受限重试 |
-| `GET /health`、`GET /ready` | 无 | 200；ready 可 503 | 存活/就绪分离且无秘密；demo 无 Key 可 ready。canonical checks：`database/migrations/worker/memory/llm/maps/weather`，均为真实探针；SQLite+inline 与 PostgreSQL+外部 Worker 共用语义 | 启动诊断展示模式/能力，不显示内部 URL、密钥或数据库信息 |
+| `GET /health`、`GET /ready` | 无 | 200；ready 可 503 | 存活/就绪分离且无秘密；demo 无 Key 可 ready。必需 checks：`database/migrations/worker/memory/llm/maps/weather`；v1.2.0 增加非阻断 `multi_agent/photos` 与四个 Agent 能力摘要 | 启动诊断展示模式/能力，不显示内部 URL、密钥或数据库信息 |
 
 ## 4. 核心 Schema 与客户端持有字段
 

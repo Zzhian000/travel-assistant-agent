@@ -5,11 +5,12 @@
 ## 核心流程
 
 1. 接收表单或自然语言需求并组装上下文。
-2. 从高德和 Open-Meteo 获取路线、地点与天气证据。
-3. 使用 LLM 做受约束选择，不可用时回退到确定性规划器并标记降级。
-4. 校验路线、预算、日期和引用。
-5. 将行程版本、证据、任务事件和记忆持久化。
-6. 编辑请求先生成提案和 Diff，用户确认后才创建新版本。
+2. Live 且启用 `MULTI_AGENT_ENABLED` 时，景点搜索、天气查询、酒店推荐三个 HelloAgents `SimpleAgent` 并发检索并共享本地固定版 `amap_mcp_server`，由 MCPTool 自动展开为 `amap_*` 工具；完成后由第四个行程规划专家整合结果。
+3. 将 MCP 返回的 POI、天气和酒店结果规范化并写入证据池；LLM、Agent 或 MCP 任一步失败时回退现有高德/Open-Meteo Provider 与确定性规划器。
+4. 配置 `UNSPLASH_ACCESS_KEY` 时，为已选景点补充 Unsplash 图片 URL、缩略图、摄影师和来源链接；未配置时跳过。
+5. 校验路线、预算、日期和引用。
+6. 将行程版本、证据、任务事件和记忆持久化。
+7. 编辑请求先生成提案和 Diff，用户确认后才创建新版本。
 
 ## 本地运行
 
@@ -35,18 +36,22 @@ curl http://127.0.0.1:8000/api/v1/ready
 ## 真实模式
 
 在项目根目录复制 `.env.example` 为 `.env`，按照
-[API_KEY_AND_CONFIGURATION.md](../docs/API_KEYS_AND_CONFIGURATION.md) 配置：
+[API_KEYS_AND_CONFIGURATION.md](../docs/API_KEYS_AND_CONFIGURATION.md) 配置：
 
 - `LLM_PROVIDER=openai_compatible`
 - `MAP_PROVIDER=amap` 与高德 Web 服务 Key
 - `WEATHER_PROVIDER=open_meteo`
 - `APP_MODE=live`
+- `MULTI_AGENT_ENABLED=true`
+- `UNSPLASH_ACCESS_KEY=<可选，留空则关闭景点图片>`
+
+四 Agent 运行依赖固定为 `hello-agents==0.2.9`、`fastmcp==2.14.7`、`mcp==1.30.0`；高德 MCP 服务代码固定在 `app/amap_mcp_server/`，运行时不使用未固定版本的 `uvx` 动态拉取。
 
 ## API
 
 - OpenAPI 3.1 合同：[api-v1.yaml](../docs/contracts/api-v1.yaml)
 - 服务启动后可通过 `/docs` 查看交互式文档。
-- 主要能力：匿名认证、行程规划、任务/SSE、编辑提案、版本恢复与长期记忆。
+- 主要能力：匿名认证、四 Agent + MCP 行程规划、Unsplash 景点图片元数据、任务/SSE、编辑提案、版本恢复与长期记忆。
 
 ## 测试
 
@@ -70,4 +75,4 @@ python scripts/export_openapi.py --check
 - 不代订、不支付、不购买票务。
 - 演示数据与估算结果不冒充实时天气、开放时间、票价或库存。
 - Provider 响应失败时明确记录降级，不伪造成功结果。
-- 模型、地图和数据库密钥只保存在服务端。
+- 模型、地图、Unsplash 和数据库密钥只保存在服务端。

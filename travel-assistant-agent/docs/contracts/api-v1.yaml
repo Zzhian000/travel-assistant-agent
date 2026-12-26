@@ -2468,6 +2468,8 @@ components:
           minimum: 1
         title:
           type: string
+        summary:
+          type: [string, 'null']
         days:
           type: array
           items:
@@ -2593,6 +2595,18 @@ components:
           oneOf:
             - $ref: '#/components/schemas/GeoPoint'
             - type: 'null'
+        image_url:
+          type: [string, 'null']
+          maxLength: 2048
+        image_thumb_url:
+          type: [string, 'null']
+          maxLength: 2048
+        image_credit:
+          type: [string, 'null']
+          maxLength: 200
+        image_source_url:
+          type: [string, 'null']
+          maxLength: 2048
     GeoPoint:
       type: object
       additionalProperties: false

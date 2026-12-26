@@ -21,6 +21,7 @@ deploy/backups/
 
 # Internal review, delivery and maintainer material
 LICENSE
+!backend/app/amap_mcp_server/LICENSE
 android/docs/acceptance/
 android/docs/RELEASE_SIGNING.md
 backend/reports/

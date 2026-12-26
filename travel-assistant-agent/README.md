@@ -1,6 +1,6 @@
 # Travel Assistant Agent
 
-旅行规划 Agent 的完整工程实现，包含 Android 客户端、FastAPI/LangGraph 后端、部署脚本和自动化测试。
+旅行规划 Agent 的完整工程实现，包含 Android 客户端、FastAPI/LangGraph 后端、HelloAgents 四 Agent 编排、高德 MCP、Unsplash 景点图片、部署脚本和自动化测试。产品只做 Android APK，不维护独立 Web 前端。
 
 > 只安装和使用 APK 的用户可直接查看根目录 [README](../README.md)，无需运行本目录中的开发命令。
 
@@ -16,12 +16,13 @@ FastAPI API ─────────────┐
    PostgreSQL       独立 Worker
         │                │
         └────── LangGraph Agent
-                    ├─ Plan-and-Execute 首次规划
-                    ├─ ReAct 局部调整与有限修复
-                    ├─ 高德 POI / 路线
-                    ├─ Open-Meteo 天气
+                    ├─ AttractionSearchAgent / WeatherQueryAgent / HotelAgent
+                    │    └─ 共享 amap_mcp_server（MCP stdio）
+                    ├─ PlannerAgent：整合景点、天气、酒店与用户约束
+                    ├─ 高德 POI / 路线、Open-Meteo 备用天气
+                    ├─ Unsplash 景点图片（可选，展示署名）
                     ├─ 确定性预算
-                    └─ OpenAI-compatible LLM
+                    └─ 确定性校验、有限修复与失败回退
 ```
 
 ## 工程目录
@@ -76,7 +77,8 @@ Windows 使用 `gradlew.bat`。Release 构建需要仓库外的签名配置与 H
 ## 运行模式
 
 - `APP_MODE=demo`：本地 SQLite、演示数据和确定性规划，可离线运行。
-- `APP_MODE=live`：使用真实 LLM、高德和 Open-Meteo。
+- `APP_MODE=live`：配置 LLM 与高德后启用 4 Agent/MCP；`MULTI_AGENT_ENABLED=true` 时优先走四 Agent，异常自动回退现有 Provider。
+- `UNSPLASH_ACCESS_KEY` 为可选图片能力；未配置不影响规划，配置后后端返回图片 URL 与署名，Android 使用 Coil 展示。
 - 外部 Provider 失败时响应会保留状态、来源和降级标记，不用演示数据冒充实时结果。
 
 第三方密钥只配置在服务端，不进入 Android APK。变量说明见
@@ -108,4 +110,4 @@ cd ../android
 - [Android 客户端](android/README.md)
 - [后端说明](backend/README.md)
 
-第三方资料与数据许可见仓库根目录 `DATA_LICENSES.md`。
+第三方资料与数据许可见仓库根目录 `DATA_LICENSES.md` 与 [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md)。

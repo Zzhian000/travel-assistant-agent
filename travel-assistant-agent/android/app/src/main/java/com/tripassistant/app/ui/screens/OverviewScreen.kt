@@ -43,10 +43,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import coil3.compose.AsyncImage
 import com.tripassistant.app.domain.model.ItineraryDay
 import com.tripassistant.app.domain.model.ItineraryItem
 import com.tripassistant.app.domain.model.TripPlan
@@ -318,6 +321,7 @@ private fun TimelineItem(
     isLast: Boolean,
     evidenceById: Map<String, com.tripassistant.app.domain.model.EvidenceItem>,
 ) {
+    val uriHandler = LocalUriHandler.current
     Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
         Column(
             modifier = Modifier.width(66.dp),
@@ -367,6 +371,37 @@ private fun TimelineItem(
                 if (item.locked) {
                     Icon(Icons.Rounded.Lock, contentDescription = "锁定项", tint = TravelColors.TerracottaDeep, modifier = Modifier.size(17.dp))
                 }
+            }
+            val imageModel = item.imageUrl ?: item.imageThumbUrl
+            if (!imageModel.isNullOrBlank()) {
+                Spacer(Modifier.height(12.dp))
+                AsyncImage(
+                    model = imageModel,
+                    contentDescription = "${item.title} 景点图片",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(172.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant),
+                )
+                Spacer(Modifier.height(6.dp))
+                val credit = item.imageCredit
+                    ?.takeIf { it.isNotBlank() }
+                    ?.let { value -> if (value.contains("Unsplash", ignoreCase = true)) value else "图片：$value · Unsplash" }
+                    ?: "图片：Unsplash"
+                Text(
+                    text = credit,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.clickable(
+                        enabled = !item.imageSourceUrl.isNullOrBlank(),
+                    ) {
+                        item.imageSourceUrl?.takeIf { it.isNotBlank() }?.let(uriHandler::openUri)
+                    },
+                )
             }
             Spacer(Modifier.height(10.dp))
             Text(item.title, style = MaterialTheme.typography.titleMedium)

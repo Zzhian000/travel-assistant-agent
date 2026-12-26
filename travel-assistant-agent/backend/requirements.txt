@@ -12,3 +12,7 @@ ruff>=0.6,<1.0
 PyYAML>=6.0,<7.0
 filelock>=3.13,<4.0
 jsonschema>=4.18,<5.0
+hello-agents==0.2.9
+fastmcp==2.14.7
+mcp==1.30.0
+huggingface_hub>=0.25,<1.0

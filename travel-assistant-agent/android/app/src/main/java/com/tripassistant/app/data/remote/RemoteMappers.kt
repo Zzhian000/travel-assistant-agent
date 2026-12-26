@@ -150,7 +150,9 @@ object RemoteMappers {
             destination = destination,
             dateRange = dateRange,
             travelers = travelers,
-            summary = fallback?.summary ?: "由后端按 v1 契约与受约束规则生成，所有未知事实均保留待核实状态。",
+            summary = plan.summary?.takeIf { it.isNotBlank() }
+                ?: fallback?.summary
+                ?: "由后端按 v1 契约与受约束规则生成，所有未知事实均保留待核实状态。",
             days = days,
             accommodationArea = accommodation,
             accommodationNote = fallback?.accommodationNote ?: "酒店与价格未由客户端锁定；请在预订渠道复核。",
@@ -352,6 +354,10 @@ object RemoteMappers {
                     },
                     locked = item.locked,
                     transitAfter = transit,
+                    imageUrl = item.place?.image_url?.takeIf { it.isNotBlank() },
+                    imageThumbUrl = item.place?.image_thumb_url?.takeIf { it.isNotBlank() },
+                    imageCredit = item.place?.image_credit?.takeIf { it.isNotBlank() },
+                    imageSourceUrl = item.place?.image_source_url?.takeIf { it.isNotBlank() },
                 )
             }
         }

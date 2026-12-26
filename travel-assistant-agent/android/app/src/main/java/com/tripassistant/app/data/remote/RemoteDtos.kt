@@ -234,6 +234,10 @@ data class PlanPlaceDto(
     val name: String,
     val city_code: String = "",
     val address: String? = null,
+    val image_url: String? = null,
+    val image_thumb_url: String? = null,
+    val image_credit: String? = null,
+    val image_source_url: String? = null,
 )
 
 @Serializable
@@ -330,6 +334,7 @@ data class ItineraryPlanDto(
     val trip_id: String,
     val brief_version: Int = 1,
     val title: String,
+    val summary: String? = null,
     val days: List<PlanDayDto> = emptyList(),
     val budget_summary: BudgetSummaryDto,
     val evidence_refs: List<String> = emptyList(),

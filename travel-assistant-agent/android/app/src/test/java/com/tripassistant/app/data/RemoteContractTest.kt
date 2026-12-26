@@ -9,6 +9,9 @@ import com.tripassistant.app.data.remote.ItineraryPlanDto
 import com.tripassistant.app.data.remote.RemoteMappers
 import com.tripassistant.app.data.remote.RemoteMemoryDto
 import com.tripassistant.app.data.remote.MemorySourceDto
+import com.tripassistant.app.data.remote.PlanDayDto
+import com.tripassistant.app.data.remote.PlanItemDto
+import com.tripassistant.app.data.remote.PlanPlaceDto
 import com.tripassistant.app.data.remote.TravelApiClient
 import com.tripassistant.app.data.remote.TripSnapshotDto
 import com.tripassistant.app.domain.model.AppState
@@ -154,5 +157,63 @@ class RemoteContractTest {
         assertEquals(1, mapped.budget.unknownCount)
         assertEquals(6000.0, mapped.budget.limit!!, 0.001)
         assertEquals(source.evidence, mapped.evidence)
+    }
+
+    @Test
+    fun `unsplash photo metadata maps into itinerary item`() {
+        val source = DemoFixtures.sampleTrip()
+        val dto = ItineraryPlanDto(
+            plan_version = 1,
+            trip_id = source.tripId,
+            title = source.title,
+            budget_summary = BudgetSummaryDto(),
+            days = listOf(
+                PlanDayDto(
+                    day_id = "day_1",
+                    date = "2026-12-28",
+                    day_index = 1,
+                    title = "第一天",
+                    items = listOf(
+                        PlanItemDto(
+                            item_id = "item_photo",
+                            type = "place",
+                            title = "西湖风景名胜区",
+                            start_time = "09:00",
+                            end_time = "11:30",
+                            duration_minutes = 150,
+                            place = PlanPlaceDto(
+                                name = "西湖风景名胜区",
+                                city_code = "CN-330100",
+                                address = "杭州市西湖区",
+                                image_url = "https://images.unsplash.com/photo-regular",
+                                image_thumb_url = "https://images.unsplash.com/photo-thumb",
+                                image_credit = "摄影：Jane Doe · Unsplash",
+                                image_source_url = "https://unsplash.com/photos/demo?utm_source=travel_agent",
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+        )
+        val mapped = RemoteMappers.tripPlan(
+            TripSnapshotDto(
+                trip_id = source.tripId,
+                status = "active",
+                current_plan_version = 1,
+                brief = buildJsonObject {
+                    put("start_date", "2026-12-28")
+                    put("end_date", "2026-12-28")
+                    put("traveler_count", 2)
+                },
+                plan = dto,
+            ),
+            source,
+        )
+        assertNotNull(mapped)
+        val item = mapped!!.days.single().items.single()
+        assertEquals("https://images.unsplash.com/photo-regular", item.imageUrl)
+        assertEquals("https://images.unsplash.com/photo-thumb", item.imageThumbUrl)
+        assertEquals("摄影：Jane Doe · Unsplash", item.imageCredit)
+        assertEquals("https://unsplash.com/photos/demo?utm_source=travel_agent", item.imageSourceUrl)
     }
 }

@@ -803,6 +803,41 @@ def ready(request: Request) -> ReadyResponse:
             else ("Weather unavailable in demo." if demo else "Configured Open-Meteo provider.")
         ),
     )
+    provider_summary = settings.provider_summary()
+    multi_agent = provider_summary["multi_agent"]
+    photos = provider_summary["photos"]
+    checks["multi_agent"] = ReadyCheck(
+        status=(
+            "ok"
+            if multi_agent["active"]
+            else ("error" if settings.multi_agent_enabled and not demo else "skipped")
+        ),
+        required=False,
+        code=(
+            "HELLOAGENTS_MULTI_AGENT"
+            if multi_agent["active"]
+            else (
+                "MULTI_AGENT_DISABLED"
+                if not settings.multi_agent_enabled
+                else "DEPENDENCY_NOT_READY"
+            )
+        ),
+        detail=(
+            "AttractionSearchAgent, WeatherQueryAgent, HotelAgent and PlannerAgent are enabled."
+            if multi_agent["active"]
+            else "Multi-agent orchestration uses the deterministic fallback unless enabled in live mode."
+        ),
+    )
+    checks["photos"] = ReadyCheck(
+        status="ok" if photos["active_provider"] == "unsplash" else "skipped",
+        required=False,
+        code="UNSPLASH" if photos["active_provider"] == "unsplash" else "UNSPLASH_UNCONFIGURED",
+        detail=(
+            "Unsplash attraction photos are enabled with attribution."
+            if photos["active_provider"] == "unsplash"
+            else "UNSPLASH_ACCESS_KEY is not configured; attraction photo cards stay disabled."
+        ),
+    )
     top_level_degraded = demo
     capabilities: dict[str, Any] = {
         "planning": True,
@@ -817,6 +852,11 @@ def ready(request: Request) -> ReadyResponse:
         "worker_observed": worker_observed,
         "live_facts": not demo,
         "sse": True,
+        "multi_agent": bool(multi_agent["active"]),
+        "agent_count": len(multi_agent["roles"]),
+        "agent_roles": multi_agent["roles"],
+        "mcp_style": multi_agent["mcp_server"],
+        "photos": photos["active_provider"] == "unsplash",
     }
     if missing:
         not_ready(

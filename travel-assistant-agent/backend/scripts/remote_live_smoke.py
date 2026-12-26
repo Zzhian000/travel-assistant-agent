@@ -24,9 +24,7 @@ def _plan_payload() -> dict[str, Any]:
         "input_mode": "form",
         "client_context": {"locale": "zh-CN", "timezone": "Asia/Shanghai"},
         "brief": {
-            "destinations": [
-                {"city_code": "CN-330100", "name": "杭州", "country_code": "CN"}
-            ],
+            "destinations": [{"city_code": "CN-330100", "name": "杭州", "country_code": "CN"}],
             "start_date": start.isoformat(),
             "end_date": end.isoformat(),
             "traveler_count": 2,
@@ -251,7 +249,9 @@ def main() -> int:
     parser.add_argument("--keep-session", action="store_true")
     args = parser.parse_args()
     report, code = run_remote_live_smoke(args.base_url, keep_session=args.keep_session)
-    output = args.output or Path(__file__).resolve().parents[1] / "reports" / "remote-live-smoke.json"
+    output = (
+        args.output or Path(__file__).resolve().parents[1] / "reports" / "remote-live-smoke.json"
+    )
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     print(json.dumps(report, ensure_ascii=False, indent=2))

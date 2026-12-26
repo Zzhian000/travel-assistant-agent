@@ -1,10 +1,19 @@
 # 旅行规划agent：Agent 开发框架与架构优化
 
-> 版本：v1.1（2026-12-25 初步上线版范围同步）｜日期：2026-12-25｜状态：已纳入“6.本地部署”的产品文档更新稿
+> 版本：v1.2.0 范围更新｜日期：2026-12-26｜状态：已纳入“6.本地部署”的产品文档更新稿
 > 输入基线：现有作品集文档、`旅游规划Agent架构图.pdf` v1.0、`hello-agents` 通读结论、后端工程评审与用户 `S-005` 范围说明  
 > 实现基线：[launch-v1.md](../../travel-assistant-agent/docs/architecture/launch-v1.md)、[memory.md](../../travel-assistant-agent/docs/architecture/memory.md)、[api-v1.yaml](../../travel-assistant-agent/docs/contracts/api-v1.yaml) 与 [contract-summary.md](../../travel-assistant-agent/docs/contracts/contract-summary.md)；本文与其冲突时，字段、状态、存储、TTL、清除与接口以实现基线为准。
 > 决策范围：明确初步上线版（本文“MVP”）、V1、V2 的技术边界，并给出可直接用于开发的 Agent 主干、数据契约、接口和评测闭环。  
 > 范围说明：匿名设备级长期记忆、无 Key Demo 与初步上线门槛以本文和 [长期记忆设计 v1.1](../3.需求分析/长期记忆设计_v1.1.md) 的已同步稿为说明；最终实现以冻结稿为准。
+
+> **v1.2.0 已确认架构**：用户明确要求产品继续保持 Android APK、不做网页端，并在现有工程上移植 HelloAgents 第 13 章的四 Agent 与 MCP 设计。首次规划的 `research/planner` 在 `APP_MODE=live` 且 `MULTI_AGENT_ENABLED=true` 时改由：
+>
+> 1. `AttractionSearchAgent`：理解城市与偏好，调用共享 MCP 的 `amap_maps_text_search`；
+> 2. `WeatherQueryAgent`：调用共享 MCP 的 `amap_maps_weather`；
+> 3. `HotelAgent`：按住宿偏好调用 `amap_maps_text_search`；
+> 4. `PlannerAgent`：整合前三个 Agent、用户约束与预算；其选出的景点名必须映射到已有候选证据。
+>
+> 前三个角色共享一个固定版本 `amap_mcp_server`（MCP stdio，`hello-agents==0.2.9`、`fastmcp==2.14.7`、`mcp==1.30.0`），`PlannerAgent` 不持有工具。Unsplash 只在配置 `UNSPLASH_ACCESS_KEY` 后为已选景点补充图片元数据，Android 展示署名，不构成 AI 生图或图片/PDF导出。任何 Agent、MCP、JSON 或证据映射失败都回退既有直接 Provider 和确定性规划；原有认证、任务/SSE、版本提案、预算、长期记忆与删除栅栏保持不变。下方 v1.1 中“多 Agent 不进入本期 / MCP 仅可选 / 模型调用上限 2 / 独立实现”等描述作为历史设计轨迹，以本段 v1.2.0 决策为准。
 
 ## 1. 架构结论
 
@@ -21,7 +30,7 @@
 
 1. 不再把所有调整直接写成新版本；编辑异步生成 `ChangeProposal`，用户确认/拒绝作为独立领域事务，不让 Agent Worker 长时间挂起等待。
 2. 不再要求路线矩阵在候选地点确定前完整预取；“景点/餐饮/住宿 + 天气”先并行取证，形成候选日后，再针对实际点序计算路线矩阵。
-3. 不把多个子代理、额外搜索平台、向量库或完整观测服务同时作为初步上线硬依赖；保留 LangGraph 主图，以有限并行和可插拔适配器起步。
+3. v1.2.0 按用户决策加入四个角色，但不引入自由群聊式多 Agent、额外搜索平台、向量库或完整观测服务；四个角色由固定主图和结构化证据边界约束，失败可回退。
 
 ## 2. 总体架构
 
@@ -603,7 +612,7 @@ UI 只能按真实节点展示进度；事件按 `seq` 去重，断线后通过 
 - 审阅提交 `8e7cfaac1449512e12d85d8bf10271bfa39a8b9e` 的第十三章是 **Vue 3 + FastAPI 教学 Demo**；`trip_planner_agent.py` 用四个 `SimpleAgent` 顺序执行，尚未实现本框架的 LangGraph 主干、并行研究子图、持久化任务、版本确认或 SSE 重放。
 - 该 Demo 的失败回退会生成“城市景点 1/2”和固定坐标，预算由模型生成，页面进度由 `setInterval` 模拟；这些做法均不进入本项目正式链路。
 - 审阅仓库中的额外平台组件不是核心实现依赖；本项目当前只保留已实现并验证的地图、天气、LLM、预算与记忆组件。
-- `hello-agents` 根目录及旅行案例采用 **CC BY-NC-SA 4.0**。本项目只独立实现和引用设计思想，不直接复制其代码、正文、图片或提示词；上线前完成代码、文档、地图/天气与素材许可证审计。
+- `hello-agents` 根目录及旅行案例采用 **CC BY-NC-SA 4.0**。v1.2.0 按用户确认移植第 13 章四 Agent 角色与提示词，`multi_agent.py` 保留署名并遵循该许可；不复制其 Vue 页面、示例图片或虚构 fallback。高德 MCP 固定副本为 MIT，原 Android/后端仍为 MIT。
 
 ## 16. 架构决策摘要
 
@@ -614,7 +623,7 @@ UI 只能按真实节点展示进度；事件按 `seq` 去重，断线后通过 
 | 路线计算时机 | Planner 形成候选点序后 | 避免无界预取，缩短时延与成本 |
 | 预算与硬约束 | 确定性代码 | 可复算，不把算数交给 LLM |
 | 调整提交 | Proposal 先行、用户确认后提交 | 防静默覆盖，契合现有 PRD |
-| 外部事实来源 | Demo 种子；live 高德 POI/路线与天气服务 | 先保证来源、时效与降级可验证，不依赖未接入的数据平台 |
+| 外部事实来源 | Demo 种子；live 四 Agent 共享高德 MCP，高德路线、Open-Meteo 备用天气；可选 Unsplash 图片 | 保持来源、时效与失败回退可验证；不引入网页端或额外数据平台 |
 | 记忆 | 服务端权威 `preference/semantic/episodic`，90/365/180 天 TTL；Android 缓存；v1 不启用其他类型 | 无登录匿名作用域、最小化/可解释/可控制、双端清除 |
 | 运行模式 | `APP_MODE=demo` 种子+规则 / `live` 真实适配，`degraded` 为能力状态 | 无 Key 可演示，有 Key 可接真实能力，`/ready` 不做静默回落 |
 | 性能优化 | 结构化快路径 + 缓存 + 有界并行 + 单次结构化规划 + 条件升级 + 增量编辑 + 预算 | 用调用、Token、P50/P95、降级率与错误率验证，不承诺不可证口号 |
@@ -627,3 +636,4 @@ UI 只能按真实节点展示进度；事件按 `seq` 去重，断线后通过 
 
 **修订记录（2026-12-25）**：依据用户范围、冻结架构/契约与后端确认实现，统一 `device_scope_id`/服务端 token、服务端权威记忆与双端清除；任务恢复统一为数据库持久化 `graph_state` + 任务租约/`attempt` fencing + 持久 `task_events` + 任务边界恢复。
 **修订记录（2026-12-26）**：当前初步上线版移除早期静态资料检索方案及对应数据表、适配器、接口与测试，只保留地图、天气、LLM、预算和长期记忆链路。
+**修订记录（2026-12-26，v1.2.0）**：在现有 Android/FastAPI/LangGraph 上加入 HelloAgents 四 Agent、共享高德 MCP、PlannerAgent 候选映射与可选 Unsplash 图片；Agent/MCP 失败回退现有 Provider，不增加 Web 前端。

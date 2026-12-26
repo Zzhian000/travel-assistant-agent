@@ -1,6 +1,7 @@
 package com.tripassistant.app.data.remote
 
 import android.util.Log
+import com.tripassistant.app.BuildConfig
 import com.tripassistant.app.domain.model.TravelBrief
 import com.tripassistant.app.domain.model.MemoryDraft
 import com.tripassistant.app.data.repository.SessionDeletionService
@@ -47,8 +48,8 @@ data class MemoryApiResult(
 
 class TravelApiClient(
     baseUrl: String,
-    private val applicationVersion: String = "1.1.0",
-    private val buildNumber: Int = 1,
+    private val applicationVersion: String = BuildConfig.VERSION_NAME,
+    private val buildNumber: Int = BuildConfig.VERSION_CODE,
 ) : SessionDeletionService {
     private val normalizedBase = normalizeBaseUrl(baseUrl)
     private val json = Json {

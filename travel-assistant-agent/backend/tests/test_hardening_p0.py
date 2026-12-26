@@ -235,8 +235,7 @@ def test_database_init_is_safe_across_processes_repeatedly(tmp_path: Path) -> No
             "SELECT version FROM schema_migrations ORDER BY version"
         ).fetchall()
         legacy_tables = connection.execute(
-            "SELECT COUNT(*) FROM sqlite_master "
-            "WHERE type='table' AND name LIKE 'rag_%'"
+            "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name LIKE 'rag_%'"
         ).fetchone()[0]
         tables = connection.execute(
             "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='rate_limit_buckets'"
