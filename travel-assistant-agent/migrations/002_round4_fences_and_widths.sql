@@ -25,17 +25,6 @@ ALTER TABLE idempotency_keys
 ALTER TABLE evidence_items
     ALTER COLUMN title TYPE VARCHAR(300);
 
-ALTER TABLE rag_chunks
-    DROP CONSTRAINT IF EXISTS rag_chunks_document_id_fkey;
-ALTER TABLE rag_documents
-    ALTER COLUMN document_id TYPE VARCHAR(160),
-    ALTER COLUMN title TYPE VARCHAR(300);
-ALTER TABLE rag_chunks
-    ALTER COLUMN document_id TYPE VARCHAR(160);
-ALTER TABLE rag_chunks
-    ADD CONSTRAINT rag_chunks_document_id_fkey
-    FOREIGN KEY (document_id) REFERENCES rag_documents (document_id) ON DELETE CASCADE;
-
 INSERT INTO schema_migrations (version, applied_at)
 VALUES ('002_round4_fences_and_widths', CURRENT_TIMESTAMP)
 ON CONFLICT (version) DO NOTHING;

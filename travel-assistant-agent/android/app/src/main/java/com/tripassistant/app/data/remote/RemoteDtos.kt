@@ -322,9 +322,6 @@ data class EvidenceItemDto(
     val mode: String = "demo",
     val degraded: Boolean = false,
     val citation_label: String = "",
-    val document_id: String? = null,
-    val document_version: Int? = null,
-    val chunk_id: String? = null,
 )
 
 @Serializable
@@ -530,59 +527,6 @@ data class MemoryPatchRequestDto(
     val summary: String,
     val importance: Double,
     val status: String = "active",
-)
-
-@Serializable
-data class RagSearchRequestDto(
-    val query: String,
-    val top_k: Int = 5,
-    val allow_fallback: Boolean = true,
-    val rerank: Boolean = false,
-    val locale: String = "zh-CN",
-)
-
-@Serializable
-data class RetrievedChunkDto(
-    val chunk_id: String,
-    val document_id: String,
-    val document_version: Int = 1,
-    val title: String,
-    val text: String = "",
-    val snippet: String = "",
-    val score: Double = 0.0,
-    val source_class: String = "seed_demo",
-    val authority: String = "seed",
-    val source_uri: String? = null,
-    val license: String = "project-seed-v1",
-    val retrieved_at: String = "",
-    val valid_until: String? = null,
-    val freshness: String = "static_reference",
-)
-
-@Serializable
-data class RagSearchResponseDto(
-    val retrieval_id: String = "",
-    val retrieval_mode: String = "local_seed",
-    val provider: String = "local_bm25",
-    val degraded: Boolean = false,
-    val fallback_from: String? = null,
-    val index_version: String = "",
-    val results: List<RetrievedChunkDto> = emptyList(),
-    val coverage_note: String = "",
-    val time_sensitive_fact_status: String = "unavailable",
-    val latency_ms: Int = 0,
-)
-
-@Serializable
-data class RagStatusDto(
-    val provider: String = "",
-    val retrieval_mode: String = "local_seed",
-    val degraded: Boolean = false,
-    val ready: Boolean = true,
-    val local_documents: Int = 0,
-    val local_chunks: Int = 0,
-    val index_version: String = "",
-    val warnings: List<String> = emptyList(),
 )
 
 @Serializable

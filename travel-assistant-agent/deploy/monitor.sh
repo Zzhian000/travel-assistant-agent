@@ -8,7 +8,6 @@ BACKUP_DIR="${DEPLOY_DIR}/backups"
 TLS_WARNING_DAYS=""
 BACKUP_MAX_AGE_HOURS=""
 DISK_WARNING_PERCENT=""
-MIN_DOCUMENTS=""
 DRY_RUN=0
 
 while [[ $# -gt 0 ]]; do
@@ -43,15 +42,12 @@ DOMAIN="$(env_value DOMAIN "${ENV_FILE}")"
 TLS_WARNING_DAYS="${TLS_WARNING_DAYS:-$(env_value TLS_WARNING_DAYS "${ENV_FILE}")}"
 BACKUP_MAX_AGE_HOURS="${BACKUP_MAX_AGE_HOURS:-$(env_value BACKUP_MAX_AGE_HOURS "${ENV_FILE}")}"
 DISK_WARNING_PERCENT="${DISK_WARNING_PERCENT:-$(env_value DISK_USAGE_WARNING_PERCENT "${ENV_FILE}")}"
-MIN_DOCUMENTS="${MIN_DOCUMENTS:-$(env_value MIN_LOCAL_RAG_DOCUMENTS "${ENV_FILE}")}"
 TLS_WARNING_DAYS="${TLS_WARNING_DAYS:-14}"
 BACKUP_MAX_AGE_HOURS="${BACKUP_MAX_AGE_HOURS:-36}"
 DISK_WARNING_PERCENT="${DISK_WARNING_PERCENT:-85}"
-MIN_DOCUMENTS="${MIN_DOCUMENTS:-1304}"
 
 if [[ "${DRY_RUN}" -eq 1 ]]; then
   echo "DRY_RUN: public health/readiness https://${DOMAIN}"
-  echo "DRY_RUN: minimum local RAG documents ${MIN_DOCUMENTS}"
   echo "DRY_RUN: TLS warning ${TLS_WARNING_DAYS} days"
   echo "DRY_RUN: backup maximum age ${BACKUP_MAX_AGE_HOURS} hours"
   echo "DRY_RUN: disk warning ${DISK_WARNING_PERCENT} percent"
@@ -73,23 +69,19 @@ fi
 if ! curl -fsS --max-time 15 "https://${DOMAIN}/api/v1/ready" > "${READY_FILE}"; then
   FAILURES+=("public /ready request failed")
 else
-  if ! python3 - "${READY_FILE}" "${MIN_DOCUMENTS}" <<'PY'
+  if ! python3 - "${READY_FILE}" <<'PY'
 import json
 import sys
 
 payload = json.load(open(sys.argv[1], encoding="utf-8"))
-minimum = int(sys.argv[2])
-capabilities = payload.get("capabilities") or {}
 ok = (
     payload.get("status") == "ready"
     and payload.get("degraded") is False
-    and capabilities.get("rag_ready") is True
-    and int(capabilities.get("local_documents") or 0) >= minimum
 )
 raise SystemExit(0 if ok else 1)
 PY
   then
-    FAILURES+=("readiness is degraded, RAG is not ready, or local document count is below ${MIN_DOCUMENTS}")
+    FAILURES+=("readiness is not ready or is degraded")
   fi
 fi
 

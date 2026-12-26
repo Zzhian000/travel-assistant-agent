@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import re
@@ -8,11 +7,11 @@ import subprocess
 import sys
 import uuid
 from concurrent.futures import ThreadPoolExecutor
-from datetime import UTC, datetime, timedelta, timezone
+from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
-from conftest import admin_headers, auth_headers, authenticate, drain_worker, full_brief
+from conftest import auth_headers, authenticate, drain_worker, full_brief
 from fastapi.testclient import TestClient
 from jsonschema import Draft202012Validator, RefResolver
 from sqlalchemy import func, insert, select
@@ -20,11 +19,10 @@ from sqlalchemy import func, insert, select
 from app.config import Settings
 from app.database import utcnow
 from app.main import create_app
-from app.orm import ChangeProposal, IdempotencyKey, RagDocument, SessionRow, TaskRow
+from app.orm import ChangeProposal, IdempotencyKey, SessionRow, TaskRow
 from app.orm import Memory as MemoryRow
 from app.worker import TaskWorker
 
-ADMIN_TOKEN = "test-admin-token-0123456789abcdef"
 BACKEND = Path(__file__).resolve().parent.parent
 
 
@@ -38,11 +36,9 @@ def _app(tmp_path: Path, name: str, **overrides: Any):
         "worker_max_attempts": 3,
         "sse_poll_interval": 0.01,
         "sse_heartbeat_seconds": 0.05,
-        "rag_admin_token": ADMIN_TOKEN,
         "llm_provider": "deterministic_local",
         "map_provider": "local_demo",
         "weather_provider": "local_demo",
-        "rag_provider": "local",
     }
     values.update(overrides)
     return create_app(Settings(**values))
@@ -622,85 +618,5 @@ def test_automatic_episodic_key_validates_against_frozen_memory_schema(tmp_path)
             schema = {"$ref": "#/components/schemas/Memory", "components": spec["components"]}
             validator = Draft202012Validator(schema, resolver=RefResolver.from_schema(schema))
             assert list(validator.iter_errors(items[0])) == []
-    finally:
-        _close(app)
-
-
-def test_rag_mixed_naive_aware_datetimes_normalize_and_retire_preserves_utc_offset(tmp_path):
-    app = _app(tmp_path, "rag-datetime-normalization")
-    try:
-        with TestClient(app) as client:
-            content = "杭州官方受控资料日期测试"
-            checksum = f"sha256:{hashlib.sha256(content.encode()).hexdigest()}"
-            document = {
-                "document_id": "doc_datetime_qa",
-                "title": "Datetime QA",
-                "language": "zh-CN",
-                "source_class": "official",
-                "source_uri": "https://example.invalid/datetime-qa",
-                "license": "CC-BY-4.0",
-                "publisher": "QA",
-                "authority": "official",
-                "retrieved_at": "2026-12-25T00:00:00",
-                "valid_until": "2027-12-25T00:00:00Z",
-                "city_codes": ["CN-330100"],
-                "categories": ["guide"],
-                "review_status": "approved",
-                "checksum": checksum,
-                "content_text": content,
-            }
-            ingested = client.post(
-                "/api/v1/rag/ingest",
-                headers=admin_headers(**{"Idempotency-Key": f"dt-ingest-{uuid.uuid4().hex}"}),
-                json={"manifest_version": "dt-v1", "documents": [document]},
-            )
-            assert ingested.status_code == 202, ingested.text
-            with app.state.database.session() as session:
-                row = session.scalar(
-                    select(RagDocument).where(RagDocument.logical_id == "doc_datetime_qa")
-                )
-                assert row.retrieved_at == datetime(2026, 12, 25, 0, 0)
-                assert row.valid_until == datetime(2027, 12, 25, 0, 0)
-            plus_eight = timezone(timedelta(hours=8))
-            effective = datetime(2030, 1, 1, 8, 0, tzinfo=plus_eight)
-            retired = client.post(
-                "/api/v1/rag/documents/doc_datetime_qa/versions/1/retire",
-                headers=admin_headers(**{"Idempotency-Key": f"dt-retire-{uuid.uuid4().hex}"}),
-                json={"reason": "timezone test", "effective_at": effective.isoformat()},
-            )
-            assert retired.status_code == 200, retired.text
-            assert retired.json()["status"] == "retiring"
-            returned = datetime.fromisoformat(retired.json()["effective_at"].replace("Z", "+00:00"))
-            assert returned == effective.astimezone(UTC)
-            with app.state.database.session() as session:
-                row = session.scalar(
-                    select(RagDocument).where(RagDocument.logical_id == "doc_datetime_qa")
-                )
-                assert row.retired_at == datetime(2030, 1, 1, 0, 0)
-
-            inverted = dict(document)
-            inverted["document_id"] = "doc_datetime_inverted"
-            inverted["retrieved_at"] = "2028-01-01T01:00:00"
-            inverted["valid_until"] = "2028-01-01T00:00:00Z"
-            invalid_window = client.post(
-                "/api/v1/rag/ingest",
-                headers=admin_headers(**{"Idempotency-Key": f"dt-invalid-{uuid.uuid4().hex}"}),
-                json={"manifest_version": "dt-v2", "documents": [inverted]},
-            )
-            assert invalid_window.status_code == 422, invalid_window.text
-            assert (
-                invalid_window.json()["error"]["field_errors"][0]["code"]
-                == "INVALID_VALIDITY_WINDOW"
-            )
-            broken = dict(document)
-            broken["document_id"] = "doc_datetime_broken"
-            broken["valid_until"] = "not-a-date"
-            broken_response = client.post(
-                "/api/v1/rag/ingest",
-                headers=admin_headers(**{"Idempotency-Key": f"dt-broken-{uuid.uuid4().hex}"}),
-                json={"manifest_version": "dt-v3", "documents": [broken]},
-            )
-            assert broken_response.status_code == 422
-            assert broken_response.json()["error"]["code"] == "VALIDATION_ERROR"
     finally:
         _close(app)

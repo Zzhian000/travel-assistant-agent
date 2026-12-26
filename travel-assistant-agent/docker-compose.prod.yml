@@ -20,10 +20,6 @@ x-production-backend: &production-backend
   DB_USER: ${POSTGRES_USER:-travel_agent}
   DB_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
   DB_NAME: ${POSTGRES_DB:-travel_assistant}
-  RAG_PROVIDER: local
-  MAX_RAG_DOCUMENTS: "2000"
-  MAX_RAG_CHUNKS: "20000"
-  MIN_RAG_DOCUMENTS: "1304"
 
 services:
   postgres:

@@ -16,40 +16,25 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.Info
-import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Source
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import com.tripassistant.app.domain.BudgetMath
 import com.tripassistant.app.domain.model.BudgetCertainty
 import com.tripassistant.app.domain.model.BudgetSummary
 import com.tripassistant.app.domain.model.EvidenceItem
-import com.tripassistant.app.domain.model.RagHit
-import com.tripassistant.app.domain.model.RagSearchState
-import com.tripassistant.app.domain.model.RagStatus
 import com.tripassistant.app.domain.model.TripPlan
 import com.tripassistant.app.ui.components.AppCard
 import com.tripassistant.app.ui.components.BannerTone
@@ -58,15 +43,11 @@ import com.tripassistant.app.ui.components.SectionHeading
 import com.tripassistant.app.ui.components.SoftPill
 import com.tripassistant.app.ui.theme.TravelColors
 import com.tripassistant.app.ui.formatLocalTime
-import com.tripassistant.app.ui.ContractLabels
 
 @Composable
 fun BudgetScreen(
     trip: TripPlan?,
-    ragStatus: RagStatus,
-    ragSearch: RagSearchState,
     errorBanner: String?,
-    onSearchRag: (String) -> Unit,
     onRetryConnection: () -> Unit,
     onSwitchDemo: () -> Unit,
 ) {
@@ -76,7 +57,6 @@ fun BudgetScreen(
         }
         return
     }
-    var query by remember(ragSearch.query) { mutableStateOf(ragSearch.query) }
     val budget = trip.budget
     val limit = budget.limit
     val known = budget.totalKnown
@@ -180,127 +160,8 @@ fun BudgetScreen(
                 modifier = Modifier.padding(bottom = 10.dp),
             )
         }
-        item {
-            SectionHeading(eyebrow = "Controlled RAG", title = "知识库检索")
-        }
-        item {
-            AppCard(
-                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f),
-                borderColor = Color.Transparent,
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        modifier = Modifier
-                            .size(40.dp)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.surface),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(Icons.Rounded.Bookmark, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
-                    }
-                    Spacer(Modifier.width(11.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(ContractLabels.provider(ragStatus.activeProvider), style = MaterialTheme.typography.titleMedium)
-                        Text(
-                            if (ragStatus.localDocuments >= 0 && ragStatus.localChunks >= 0) {
-                                "${ragStatus.localDocuments} 个文档 · ${ragStatus.localChunks} 个片段 · ${if (ragStatus.degraded) "降级检索" else "检索可用"}"
-                            } else {
-                                "受控索引${if (ragStatus.configured) "已就绪" else "未就绪"} · 片段数以检索结果为准 · ${if (ragStatus.degraded) "降级模式" else "检索可用"}"
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.75f),
-                        )
-                    }
-                    SoftPill(if (ragStatus.configured) "就绪" else "未配置")
-                }
-                if (ragStatus.warnings.isNotEmpty()) {
-                    Spacer(Modifier.height(10.dp))
-                    Text(
-                        ragStatus.warnings.first(),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.78f),
-                    )
-                }
-            }
-        }
-        item {
-            AppCard {
-                OutlinedTextField(
-                    value = query,
-                    onValueChange = { query = it },
-                    modifier = Modifier.fillMaxWidth(),
-                    label = { Text("搜索受控知识库") },
-                    placeholder = { Text("例如：西湖雨天室内备选、杭州东站怎么去湖滨") },
-                    leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-                    singleLine = true,
-                    shape = RoundedCornerShape(17.dp),
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                    keyboardActions = KeyboardActions(onSearch = { if (query.isNotBlank()) onSearchRag(query) }),
-                )
-                Spacer(Modifier.height(10.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    SoftPill("雨天室内备选", onClick = {
-                        query = "雨天室内备选"
-                        onSearchRag(query)
-                    })
-                    SoftPill("交通接驳", onClick = {
-                        query = "杭州东站 交通接驳"
-                        onSearchRag(query)
-                    })
-                    SoftPill("预算口径", onClick = {
-                        query = "七类预算口径"
-                        onSearchRag(query)
-                    })
-                }
-                Spacer(Modifier.height(10.dp))
-                com.tripassistant.app.ui.components.PrimaryAction(
-                    text = if (ragSearch.loading) "正在检索…" else "检索并显示引用",
-                    onClick = { onSearchRag(query) },
-                    enabled = query.isNotBlank() && !ragSearch.loading,
-                    leadingIcon = Icons.Rounded.Search,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-        }
-        if (ragSearch.loading) {
-            item {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.Center,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.5.dp)
-                    Spacer(Modifier.width(10.dp))
-                    Text("正在检索并核对来源…", style = MaterialTheme.typography.bodyMedium)
-                }
-            }
-        }
-        if (ragSearch.searched && !ragSearch.loading) {
-            if (ragSearch.hits.isEmpty()) {
-                item {
-                    AppCard {
-                        Text("未检索到受控片段", style = MaterialTheme.typography.titleMedium)
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            "知识库不会为未覆盖内容编造答案；请换一个关键词，或在真实模式中配置后端 RAG。",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-            }
-            items(ragSearch.hits.size) { index ->
-                RagHitCard(ragSearch.hits[index], Modifier.padding(bottom = 10.dp))
-            }
-            if (ragSearch.warnings.isNotEmpty()) {
-                item {
-                    InfoBanner(ragSearch.warnings.joinToString("；"), BannerTone.WARNING)
-                }
-            }
-        }
     }
 }
-
 @Composable
 private fun BudgetHero(budget: BudgetSummary, ratio: Float) {
     val shape = RoundedCornerShape(28.dp)
@@ -377,7 +238,6 @@ private fun BudgetHero(budget: BudgetSummary, ratio: Float) {
         }
     }
 }
-
 @Composable
 private fun HeroBudgetMetric(
     label: String,
@@ -438,35 +298,5 @@ private fun EvidenceCard(item: EvidenceItem, modifier: Modifier = Modifier) {
                 )
             }
         }
-    }
-}
-
-@Composable
-private fun RagHitCard(hit: RagHit, modifier: Modifier = Modifier) {
-    AppCard(modifier = modifier, contentPadding = 16.dp) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            SoftPill(
-                text = if (hit.isDemoSeed) "seed_demo" else hit.provider,
-                container = if (hit.isDemoSeed) TravelColors.Sand else MaterialTheme.colorScheme.primaryContainer,
-                contentColor = if (hit.isDemoSeed) TravelColors.Warning else MaterialTheme.colorScheme.primary,
-            )
-            Spacer(Modifier.weight(1f))
-            Text(
-                "相关度 ${(hit.score.coerceIn(0.0, 1.0) * 100).toInt()}%",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        Spacer(Modifier.height(10.dp))
-        Text(hit.title, style = MaterialTheme.typography.titleMedium)
-        Spacer(Modifier.height(5.dp))
-        Text(hit.snippet, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Spacer(Modifier.height(10.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Rounded.Source, contentDescription = null, modifier = Modifier.size(15.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-            Spacer(Modifier.width(5.dp))
-            Text(hit.source, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        Text("引用 ${hit.chunkId} · ${hit.documentId}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.secondary)
     }
 }

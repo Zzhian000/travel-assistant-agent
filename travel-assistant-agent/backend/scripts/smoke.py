@@ -44,7 +44,6 @@ def run_smoke() -> dict[str, Any]:
             llm_provider="deterministic_local",
             map_provider="local_demo",
             weather_provider="local_demo",
-            rag_provider="local",
         )
         app = create_app(settings)
         checks: list[dict[str, Any]] = []
@@ -197,21 +196,6 @@ def run_smoke() -> dict[str, Any]:
                         "step": "proposal_confirm",
                         "status": "confirmed",
                         "committed_version": 2,
-                    }
-                )
-
-                rag = client.post(
-                    "/api/v1/rag/search",
-                    headers=_headers(auth),
-                    json={"query": "杭州 博物馆", "top_k": 5},
-                )
-                assert rag.status_code == 200
-                assert rag.json()["retrieval_mode"] == "local_seed"
-                checks.append(
-                    {
-                        "step": "rag_search",
-                        "status": "ok",
-                        "result_count": len(rag.json()["results"]),
                     }
                 )
 

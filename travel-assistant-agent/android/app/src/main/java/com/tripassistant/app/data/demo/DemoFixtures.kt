@@ -11,8 +11,6 @@ import com.tripassistant.app.domain.model.ItineraryItem
 import com.tripassistant.app.domain.model.MemoryConsent
 import com.tripassistant.app.domain.model.MemoryItem
 import com.tripassistant.app.domain.model.PlanVersion
-import com.tripassistant.app.domain.model.RagHit
-import com.tripassistant.app.domain.model.RagStatus
 import com.tripassistant.app.domain.model.TaskStage
 import com.tripassistant.app.domain.model.TaskStatus
 import com.tripassistant.app.domain.model.TransitLeg
@@ -55,9 +53,9 @@ object DemoFixtures {
 
     val evidence: List<EvidenceItem> = listOf(
         EvidenceItem(
-            id = "seed-rag-westlake",
+            id = "seed-guide-westlake",
             title = "西湖景区慢行路线与时段建议",
-            source = "受控演示语料 · 杭州慢游种子",
+            source = "本地演示资料 · 杭州慢游",
             retrievedAt = RETRIEVED_AT,
             validUntil = VALID_UNTIL,
             status = "seed_demo",
@@ -66,9 +64,9 @@ object DemoFixtures {
             tags = listOf("杭州", "西湖", "慢节奏"),
         ),
         EvidenceItem(
-            id = "seed-rag-silk",
+            id = "seed-museum-silk",
             title = "中国丝绸博物馆雨天参观备选",
-            source = "受控演示语料 · 室内场馆种子",
+            source = "本地演示资料 · 室内场馆",
             retrievedAt = RETRIEVED_AT,
             validUntil = VALID_UNTIL,
             status = "seed_demo",
@@ -77,9 +75,9 @@ object DemoFixtures {
             tags = listOf("室内", "雨天", "博物馆"),
         ),
         EvidenceItem(
-            id = "seed-rag-transit",
+            id = "seed-route-transit",
             title = "杭州东站至湖滨区域交通估算",
-            source = "受控演示语料 · 交通拓扑种子",
+            source = "本地演示资料 · 交通估算",
             retrievedAt = RETRIEVED_AT,
             validUntil = VALID_UNTIL,
             status = "seed_demo",
@@ -88,9 +86,9 @@ object DemoFixtures {
             tags = listOf("交通", "地铁", "估算"),
         ),
         EvidenceItem(
-            id = "seed-rag-food",
+            id = "seed-guide-food",
             title = "湖滨与河坊街餐饮片区提示",
-            source = "受控演示语料 · 餐饮分区种子",
+            source = "本地演示资料 · 餐饮分区",
             retrievedAt = RETRIEVED_AT,
             validUntil = VALID_UNTIL,
             status = "seed_demo",
@@ -156,7 +154,7 @@ object DemoFixtures {
                         category = "锁定项",
                         description = "抵达后预留 30 分钟出站与集合，不安排紧接行程。",
                         location = "杭州东站到达层",
-                        sourceIds = listOf("seed-rag-transit"),
+                        sourceIds = listOf("seed-route-transit"),
                         tags = listOf("抵达", "锁定"),
                         locked = true,
                         transitAfter = TransitLeg(
@@ -164,7 +162,7 @@ object DemoFixtures {
                             durationMinutes = 35,
                             distanceKm = 10.8,
                             note = "至龙翔桥站，换乘步行约 5 分钟",
-                            sourceId = "seed-rag-transit",
+                            sourceId = "seed-route-transit",
                         ),
                     ),
                     ItineraryItem(
@@ -175,7 +173,7 @@ object DemoFixtures {
                         category = "餐饮",
                         description = "选择可预约的本地菜馆，避免抵达首餐排长队。",
                         location = "湖滨商圈",
-                        sourceIds = listOf("seed-rag-food"),
+                        sourceIds = listOf("seed-guide-food"),
                         tags = listOf("本地美食", "可预约"),
                         transitAfter = TransitLeg(
                             mode = "步行",
@@ -192,7 +190,7 @@ object DemoFixtures {
                         category = "核心游览",
                         description = "曲院风荷—杨公堤小环线，途中安排 2 次休息；雨天切换室内备选。",
                         location = "西湖西岸",
-                        sourceIds = listOf("seed-rag-westlake", "seed-map-demo"),
+                        sourceIds = listOf("seed-guide-westlake", "seed-map-demo"),
                         tags = listOf("必去", "慢节奏", "弹性"),
                         transitAfter = TransitLeg(
                             mode = "公交",
@@ -209,7 +207,7 @@ object DemoFixtures {
                         category = "餐饮",
                         description = "晚餐后步行回酒店，为第二天留足体力。",
                         location = "湖滨商圈",
-                        sourceIds = listOf("seed-rag-food"),
+                        sourceIds = listOf("seed-guide-food"),
                         tags = listOf("轻量", "步行可达"),
                     ),
                 ),
@@ -228,7 +226,7 @@ object DemoFixtures {
                         category = "核心游览",
                         description = "尽量预约最早场次，按单向路线参观；门票与开放状态需出发前复核。",
                         location = "灵隐景区",
-                        sourceIds = listOf("seed-rag-westlake"),
+                        sourceIds = listOf("seed-guide-westlake"),
                         tags = listOf("早场", "预约优先"),
                         transitAfter = TransitLeg(
                             mode = "打车",
@@ -245,7 +243,7 @@ object DemoFixtures {
                         category = "餐饮",
                         description = "选择翻台快、可少油少辣的套餐；具体营业时间待核实。",
                         location = "天竺片区",
-                        sourceIds = listOf("seed-rag-food"),
+                        sourceIds = listOf("seed-guide-food"),
                         tags = listOf("午餐", "机动"),
                         transitAfter = TransitLeg(
                             mode = "公交",
@@ -262,7 +260,7 @@ object DemoFixtures {
                         category = "户外体验",
                         description = "沿平缓村道慢走，不安排长距离爬山；遇雨改去室内博物馆。",
                         location = "龙井村",
-                        sourceIds = listOf("seed-rag-westlake", "seed-map-demo"),
+                        sourceIds = listOf("seed-guide-westlake", "seed-map-demo"),
                         tags = listOf("户外", "雨天可替换"),
                         transitAfter = TransitLeg(
                             mode = "打车",
@@ -279,7 +277,7 @@ object DemoFixtures {
                         category = "餐饮",
                         description = "以小吃组合为主，避开正街最拥挤时段。",
                         location = "河坊街",
-                        sourceIds = listOf("seed-rag-food"),
+                        sourceIds = listOf("seed-guide-food"),
                         tags = listOf("本地美食", "避开高峰"),
                     ),
                 ),
@@ -298,14 +296,14 @@ object DemoFixtures {
                         category = "核心游览",
                         description = "只走东区小环线，不横穿全园；游船依赖天气，现场决定。",
                         location = "西溪国家湿地公园东区",
-                        sourceIds = listOf("seed-rag-westlake", "seed-map-demo"),
+                        sourceIds = listOf("seed-guide-westlake", "seed-map-demo"),
                         tags = listOf("轻量", "留白"),
                         transitAfter = TransitLeg(
                             mode = "地铁 + 步行",
                             durationMinutes = 32,
                             distanceKm = 9.2,
                             note = "返回湖滨取行李并午餐",
-                            sourceId = "seed-rag-transit",
+                            sourceId = "seed-route-transit",
                         ),
                     ),
                     ItineraryItem(
@@ -316,7 +314,7 @@ object DemoFixtures {
                         category = "餐饮",
                         description = "退房后寄存行李，轻松用餐并核对返程车次。",
                         location = "湖滨 / 龙翔桥",
-                        sourceIds = listOf("seed-rag-food"),
+                        sourceIds = listOf("seed-guide-food"),
                         tags = listOf("收尾", "交通便利"),
                     ),
                     ItineraryItem(
@@ -334,7 +332,7 @@ object DemoFixtures {
                             durationMinutes = 25,
                             distanceKm = 8.7,
                             note = "定安路至杭州东站，预留进站时间",
-                            sourceId = "seed-rag-transit",
+                            sourceId = "seed-route-transit",
                         ),
                     ),
                     ItineraryItem(
@@ -345,7 +343,7 @@ object DemoFixtures {
                         category = "锁定项",
                         description = "大交通班次已锁定；建议提前 55 分钟抵达车站。",
                         location = "杭州东站",
-                        sourceIds = listOf("seed-rag-transit"),
+                        sourceIds = listOf("seed-route-transit"),
                         tags = listOf("返程", "锁定"),
                         locked = true,
                     ),
@@ -431,17 +429,9 @@ object DemoFixtures {
         ),
     )
 
-    val ragCorpus = listOf(
-        RagHit("chunk_westlake_1", "doc_westlake", "西湖慢行路线", "将西湖北线与南线拆开，单次步行控制在 2–3 小时，并在午后安排室内休息。", "受控演示语料 · 杭州慢游种子", 0.94, "local_seed", true, listOf("杭州", "西湖", "慢节奏")),
-        RagHit("chunk_silk_1", "doc_silk", "中国丝绸博物馆雨天备选", "可作为西湖南线的室内替代；开放和预约状态需出发前在官方渠道复核。", "受控演示语料 · 室内场馆种子", 0.89, "local_seed", true, listOf("室内", "雨天", "博物馆")),
-        RagHit("chunk_transit_1", "doc_transit", "杭州东站接驳估算", "杭州东站乘地铁 1 号线至龙翔桥约 25 分钟，出站步行约 10 分钟。", "受控演示语料 · 交通拓扑种子", 0.85, "local_seed", true, listOf("交通", "地铁")),
-        RagHit("chunk_food_1", "doc_food", "湖滨晚餐片区", "湖滨适合晚餐后步行返程；正餐建议提前预约，小吃街避开 18:30–20:00 高峰。", "受控演示语料 · 餐饮分区种子", 0.80, "local_seed", true, listOf("餐饮", "湖滨")),
-        RagHit("chunk_budget_1", "doc_budget", "七类预算口径", "预算拆分为交通、住宿、餐饮、门票、市内交通、购物与应急预留；未知项不计作 0。", "本地确定性规则", 0.98, "local_seed", true, listOf("预算", "口径")),
-    )
-
     fun planStages(): List<TaskStage> = listOf(
         TaskStage("brief", "理解简报", "提取日期、人数、预算与硬约束"),
-        TaskStage("retrieve", "并行检索", "同时召回授权记忆与受控知识库"),
+        TaskStage("retrieve", "并行检索", "同时召回授权记忆与演示路线信息"),
         TaskStage("build", "编排路线", "生成按日时间线、交通腿与住宿区域"),
         TaskStage("validate", "约束校验", "检查锁定项、时间窗与七类预算"),
         TaskStage("commit", "提交版本", "原子保存新的计划快照"),
@@ -541,7 +531,7 @@ object DemoFixtures {
                             else -> "${destination}核心片区慢游"
                         },
                         category = if (last) "弹性体验" else "核心游览",
-                        description = "该目的地未覆盖实时知识；如临时闭馆或天气不佳，请在官方渠道复核后切换备选。",
+                        description = "该目的地未覆盖实时信息；如临时闭馆或天气不佳，请在官方渠道复核后切换备选。",
                         location = mustVisitLabel.ifBlank { "$destination 核心片区" },
                         sourceIds = listOf("seed-map-demo"),
                         tags = listOf(brief.pace, "雨天可替换", "演示模板"),
@@ -564,9 +554,9 @@ object DemoFixtures {
         val paceEvidence = evidence.first { it.id == "seed-policy-pace" }
         val unknownEvidence = routeEvidence.copy(
             id = "seed-coverage-gap",
-            title = "$destination 知识覆盖提示",
-            source = "受控演示语料 · 覆盖说明",
-            excerpt = "演示 RAG 仅包含少量受控种子与通用预算/节奏规则；当前目的地未覆盖实时事实。",
+            title = "$destination 演示覆盖提示",
+            source = "本地演示规则 · 覆盖说明",
+            excerpt = "演示模式仅包含少量通用预算与节奏规则；当前目的地未覆盖实时事实。",
             confidence = 0.55,
             tags = listOf(destination, "覆盖说明", "待核实"),
         )
@@ -619,14 +609,6 @@ object DemoFixtures {
         versions = sampleVersions(),
         memories = seededMemories(),
         memoryConsent = MemoryConsent(asked = false),
-        ragStatus = RagStatus(
-            activeProvider = "local_seed",
-            configuredProvider = "local_seed",
-            configured = true,
-            localDocuments = 5,
-            localChunks = 5,
-            warnings = listOf("演示知识库仅含受控种子片段，不提供实时开放时间、票价或天气。"),
-        ),
         connection = ConnectionStatus.LOCAL_DEMO,
         connectionInfo = ConnectionInfo(
             checkedAt = SEEDED_AT,
@@ -642,14 +624,4 @@ object DemoFixtures {
         showConsentPrompt = true,
     )
 
-    fun searchRag(query: String): List<RagHit> {
-        val normalized = query.lowercase().trim()
-        if (normalized.isBlank()) return ragCorpus.take(3)
-        val terms = normalized.split(Regex("\\s+|，|。|的|和|怎么|什么")).filter { it.length >= 1 }
-        return ragCorpus.map { hit ->
-            val haystack = "${hit.title} ${hit.snippet} ${hit.tags.joinToString(" ")}".lowercase()
-            val matched = terms.count { it in haystack }
-            hit.copy(score = hit.score * 0.55 + matched * 0.12)
-        }.sortedByDescending { it.score }
-    }
 }

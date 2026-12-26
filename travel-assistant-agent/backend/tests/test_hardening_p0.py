@@ -23,7 +23,6 @@ def _app_with(tmp_path: Path, **overrides) -> FastAPI:
         inline_worker=False,
         sse_poll_interval=0.01,
         sse_heartbeat_seconds=0.05,
-        rag_admin_token="test-admin-token-0123456789abcdef",
         **overrides,
     )
     return create_app(settings)
@@ -235,16 +234,17 @@ def test_database_init_is_safe_across_processes_repeatedly(tmp_path: Path) -> No
         ledger = connection.execute(
             "SELECT version FROM schema_migrations ORDER BY version"
         ).fetchall()
-        seeds = connection.execute(
-            "SELECT COUNT(*) FROM rag_documents WHERE is_demo_seed = 1"
+        legacy_tables = connection.execute(
+            "SELECT COUNT(*) FROM sqlite_master "
+            "WHERE type='table' AND name LIKE 'rag_%'"
         ).fetchone()[0]
         tables = connection.execute(
             "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='rate_limit_buckets'"
         ).fetchone()[0]
     finally:
         connection.close()
-    assert ledger == [("001_initial",)]
-    assert seeds == 3
+    assert ledger == [("001_initial",), ("003_remove_legacy_retrieval",)]
+    assert legacy_tables == 0
     assert tables == 1
 
 

@@ -76,7 +76,7 @@ object SseParser {
         "brief.started" -> "正在理解旅行简报"
         "brief.completed" -> "简报结构已提取"
         "clarify.required" -> "还需要一项关键信息"
-        "retrieve.started" -> "正在并行检索记忆与受控知识库"
+        "retrieve.started" -> "正在并行检索记忆与景点天气信息"
         "retrieve.completed" -> "检索完成，已保留来源"
         "build.started" -> "正在安排每日路线与交通"
         "build.completed" -> "候选行程已生成"

@@ -1,12 +1,11 @@
 from __future__ import annotations
 
-import hashlib
 import json
 import uuid
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from conftest import admin_headers, auth_headers, authenticate, drain_worker, full_brief
+from conftest import auth_headers, authenticate, drain_worker, full_brief
 
 
 def _consent(client, auth, *, episodic: bool, semantic: bool, preference: bool, key: str):
@@ -47,14 +46,16 @@ def test_frozen_openapi_health_ready_and_auth_renewal(client, app):
     assert spec_response.status_code == 200
     spec = spec_response.json()
     assert spec["openapi"] == "3.1.0"
-    assert len(spec["paths"]) == 23
+    assert len(spec["paths"]) == 19
     assert (
         sum(
             len([m for m in item if m in {"get", "post", "put", "patch", "delete"}])
             for item in spec["paths"].values()
         )
-        == 27
+        == 23
     )
+    assert not any("rag" in path.lower() for path in spec["paths"])
+    assert not any("rag" in name.lower() for name in spec["components"]["schemas"])
     frozen = json.loads(
         (Path(__file__).resolve().parent.parent / "openapi_v1.json").read_text(encoding="utf-8")
     )
@@ -76,15 +77,13 @@ def test_frozen_openapi_health_ready_and_auth_renewal(client, app):
         "migrations",
         "worker",
         "memory",
-        "rag_local",
         "llm",
         "maps",
         "weather",
     }
     assert canonical_checks <= set(ready_body["checks"])
-    assert ready_body["checks"]["rag_local"]["status"] == "ok"
-    assert ready_body["checks"]["rag"]["status"] == "seed_demo"
-    assert ready_body["capabilities"]["rag_provider"] == "local_seed"
+    assert not any("rag" in key.lower() for key in ready_body["checks"])
+    assert not any("rag" in key.lower() for key in ready_body["capabilities"])
     assert "missing_providers" not in ready_body["capabilities"]
     assert "api_key" not in ready.text.lower()
     assert "secret" not in ready.text.lower()
@@ -442,181 +441,6 @@ def test_memory_retention_days_is_hard_cap_for_api_and_episodic_writer(tmp_path)
         application.state.database.dispose()
 
 
-def test_rag_seed_ingest_dedupe_filter_retire_and_demo_time_sensitive(client):
-    auth = authenticate(client)
-    seed = client.post(
-        "/api/v1/rag/search",
-        headers=auth_headers(auth),
-        json={"query": "杭州 博物馆", "top_k": 5, "candidate_k": 20},
-    )
-    assert seed.status_code == 200, seed.text
-    seed_body = seed.json()
-    assert seed_body["retrieval_mode"] == "local_seed"
-    assert seed_body["provider"] == "local_bm25"
-    assert seed_body["results"]
-    assert all(item["source_class"] == "seed_demo" for item in seed_body["results"])
-    assert all(item["freshness"] == "static_reference" for item in seed_body["results"])
-    assert seed_body["time_sensitive_fact_status"] == "not_time_sensitive"
-
-    time_sensitive = client.post(
-        "/api/v1/rag/search",
-        headers=auth_headers(auth),
-        json={"query": "杭州今天实时天气"},
-    ).json()
-    assert time_sensitive["results"] == []
-    assert time_sensitive["time_sensitive_fact_status"] == "unavailable"
-    assert time_sensitive["degraded"] is True
-
-    unauthenticated = client.post(
-        "/api/v1/rag/ingest",
-        headers=auth_headers(auth, **{"Idempotency-Key": "rag-ingest-noauth1"}),
-        json={"manifest_version": "m1", "documents": []},
-    )
-    assert unauthenticated.status_code == 403
-    assert unauthenticated.json()["error"]["code"] == "ADMIN_AUTH_REQUIRED"
-    missing_admin = client.post(
-        "/api/v1/rag/ingest",
-        headers={"Idempotency-Key": "rag-ingest-noauth2"},
-        json={"manifest_version": "m1", "documents": []},
-    )
-    assert missing_admin.status_code == 401
-    assert missing_admin.json()["error"]["code"] == "ADMIN_AUTH_REQUIRED"
-
-    content_v1 = "alpha 演示资料：这是一个非实时 seed 文档，仅用于控制器检索测试。"
-    checksum_v1 = hashlib.sha256(content_v1.encode("utf-8")).hexdigest()
-    valid_until = (datetime.now(UTC) + timedelta(days=90)).isoformat()
-    document = {
-        "document_id": "demo-controlled-alpha",
-        "title": "Alpha 受控演示文档",
-        "language": "zh-CN",
-        "source_class": "seed_demo",
-        "source_uri": "https://example.invalid/manifest/alpha",
-        "license": "LicenseRef-Test-Fixture",
-        "publisher": "Test Publisher",
-        "authority": "seed",
-        "retrieved_at": datetime.now(UTC).isoformat(),
-        "valid_from": None,
-        "valid_until": valid_until,
-        "city_codes": ["CN-330100"],
-        "region_codes": [],
-        "categories": ["museum_guide"],
-        "entity_ids": ["alpha_museum"],
-        "review_status": "approved",
-        "reviewer": "test",
-        "checksum": f"sha256:{checksum_v1}",
-        "content_text": content_v1,
-    }
-    ingest = client.post(
-        "/api/v1/rag/ingest",
-        headers=admin_headers(**{"Idempotency-Key": "rag-ingest-manifest1"}),
-        json={"manifest_version": "demo-manifest-1", "documents": [document]},
-    )
-    assert ingest.status_code == 202, ingest.text
-    accepted = ingest.json()
-    assert accepted["status"] == "indexing"
-    assert accepted["document_versions"][0] == {
-        "document_id": "demo-controlled-alpha",
-        "document_version": 1,
-        "checksum": f"sha256:{checksum_v1}",
-    }
-    status_response = client.get(
-        f"/api/v1/rag/ingestions/{accepted['ingestion_id']}",
-        headers=admin_headers(),
-    )
-    assert status_response.status_code == 200
-    assert status_response.json()["status"] == "completed"
-    assert status_response.json()["index_version"]
-
-    replay = client.post(
-        "/api/v1/rag/ingest",
-        headers=admin_headers(**{"Idempotency-Key": "rag-ingest-manifest1"}),
-        json={"manifest_version": "demo-manifest-1", "documents": [document]},
-    )
-    assert replay.status_code == 202
-    assert replay.json()["ingestion_id"] == accepted["ingestion_id"]
-
-    found = client.post(
-        "/api/v1/rag/search",
-        headers=auth_headers(auth),
-        json={
-            "query": "alpha",
-            "filters": {
-                "city_codes": ["CN-330100"],
-                "categories": ["museum_guide"],
-                "entity_ids": ["alpha_museum"],
-            },
-            "top_k": 5,
-        },
-    ).json()
-    assert found["results"]
-    assert found["results"][0]["document_id"] == "demo-controlled-alpha"
-    assert found["results"][0]["document_version"] == 1
-    assert found["results"][0]["license"] == "LicenseRef-Test-Fixture"
-
-    wrong_filter = client.post(
-        "/api/v1/rag/search",
-        headers=auth_headers(auth),
-        json={"query": "alpha", "filters": {"city_codes": ["CN-310100"]}},
-    ).json()
-    assert all(item["document_id"] != "demo-controlled-alpha" for item in wrong_filter["results"])
-
-    content_v2 = "beta 演示资料：版本二替换 alpha 内容，仍是非实时 seed 文档。"
-    checksum_v2 = hashlib.sha256(content_v2.encode("utf-8")).hexdigest()
-    document_v2 = {
-        **document,
-        "title": "Beta 受控演示文档 v2",
-        "checksum": f"sha256:{checksum_v2}",
-        "content_text": content_v2,
-    }
-    ingest_v2 = client.post(
-        "/api/v1/rag/ingest",
-        headers=admin_headers(**{"Idempotency-Key": "rag-ingest-manifest2"}),
-        json={"manifest_version": "demo-manifest-2", "documents": [document_v2]},
-    )
-    assert ingest_v2.status_code == 202, ingest_v2.text
-    assert ingest_v2.json()["document_versions"][0]["document_version"] == 2
-    beta = client.post(
-        "/api/v1/rag/search",
-        headers=auth_headers(auth),
-        json={"query": "beta", "top_k": 10},
-    ).json()
-    # document_id is not a public filter field; all returned controlled hits must be v2 only.
-    assert any(
-        item["document_id"] == "demo-controlled-alpha" and item["document_version"] == 2
-        for item in beta["results"]
-    )
-
-    retire = client.post(
-        "/api/v1/rag/documents/demo-controlled-alpha/versions/2/retire",
-        headers=admin_headers(**{"Idempotency-Key": "rag-retire-alpha-v2"}),
-        json={
-            "reason": "演示版本下线",
-            "effective_at": datetime.now(UTC).isoformat(),
-        },
-    )
-    assert retire.status_code == 200, retire.text
-    assert retire.json()["status"] == "retired"
-    after_retire = client.post(
-        "/api/v1/rag/search",
-        headers=auth_headers(auth),
-        json={"query": "beta alpha", "top_k": 10},
-    ).json()
-    assert all(item["document_id"] != "demo-controlled-alpha" for item in after_retire["results"])
-
-    bad_checksum = {
-        **document,
-        "document_id": "demo-bad-checksum",
-        "checksum": "sha256:" + "0" * 64,
-    }
-    rejected = client.post(
-        "/api/v1/rag/ingest",
-        headers=admin_headers(**{"Idempotency-Key": "rag-ingest-badcheck1"}),
-        json={"manifest_version": "bad", "documents": [bad_checksum]},
-    )
-    assert rejected.status_code == 422
-    assert rejected.json()["error"]["code"] == "VALIDATION_ERROR"
-
-
 def test_cross_device_isolation_and_session_clear(client, app):
     auth_a = authenticate(client)
     auth_b = authenticate(client)
@@ -752,10 +576,6 @@ def test_android_compatibility_aliases(app, client):
     )
     assert search.status_code == 200, search.text
     assert search.json()["items"]
-
-    status_response = client.get("/api/v1/rag/status", headers=auth_headers(auth))
-    assert status_response.status_code == 200
-    assert status_response.json()["active_provider"] in {"local_seed", "local", "ragflow"}
 
     plan = client.post(
         "/api/v1/trips/plan",

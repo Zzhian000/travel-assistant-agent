@@ -12,7 +12,6 @@ from typing import Any
 from fastapi.testclient import TestClient
 
 BACKEND_ROOT = Path(__file__).resolve().parent.parent
-PROJECT_ROOT = BACKEND_ROOT.parent
 if str(BACKEND_ROOT) not in sys.path:
     sys.path.insert(0, str(BACKEND_ROOT))
 
@@ -62,12 +61,6 @@ def run_live_smoke() -> tuple[dict[str, Any], int]:
     settings = Settings()
     if settings.app_mode != "live":
         return {"status": "failed", "error": "APP_MODE must be live"}, 2
-    if settings.rag_provider != "local" or settings.rag_active:
-        return {
-            "status": "failed",
-            "error": "live smoke requires RAG_PROVIDER=local and no active RAGFlow call",
-        }, 2
-
     app = create_app(settings)
     checks: list[dict[str, Any]] = []
     passed = False
@@ -81,27 +74,26 @@ def run_live_smoke() -> tuple[dict[str, Any], int]:
                     "http_status": ready_response.status_code,
                 }, 1
             ready = ready_response.json()
-            capabilities = ready.get("capabilities") or {}
-            rag_ready = bool(
+            ready_ok = bool(
                 ready.get("degraded") is False
-                and capabilities.get("rag_ready") is True
-                and int(capabilities.get("local_documents") or 0) >= 1304
+                and ready.get("status") == "ready"
+                and (ready.get("checks", {}).get("llm") or {}).get("status") == "ok"
+                and (ready.get("checks", {}).get("maps") or {}).get("status") == "ok"
+                and (ready.get("checks", {}).get("weather") or {}).get("status") == "ok"
             )
             checks.append(
                 {
                     "step": "ready",
-                    "passed": rag_ready,
+                    "passed": ready_ok,
                     "status": ready.get("status"),
                     "degraded": ready.get("degraded"),
-                    "local_documents": capabilities.get("local_documents"),
-                    "local_chunks": capabilities.get("local_chunks"),
                     "providers": {
                         name: (ready.get("checks", {}).get(name) or {}).get("status")
-                        for name in ("llm", "maps", "weather", "rag_local")
+                        for name in ("llm", "maps", "weather")
                     },
                 }
             )
-            if not rag_ready:
+            if not ready_ok:
                 return {"status": "failed", "checks": checks}, 1
 
             auth_response = client.post(
@@ -242,36 +234,6 @@ def run_live_smoke() -> tuple[dict[str, Any], int]:
                     "candidate_provider": (candidates[0].get("provider") if candidates else None),
                     "route_provider": route.get("provider") if isinstance(route, dict) else None,
                     "warning_count": len(map_hub.metrics.get("warnings") or []),
-                }
-            )
-
-            rag_response = client.post(
-                "/api/v1/rag/search",
-                headers=_headers(auth),
-                json={
-                    "query": "南京 国家一级博物馆",
-                    "filters": {
-                        "city_codes": ["320100"],
-                        "categories": ["national_first_class_museum"],
-                    },
-                    "top_k": 3,
-                },
-            )
-            rag = rag_response.json() if rag_response.status_code == 200 else {}
-            rag_passed = bool(
-                rag.get("provider") == "local_bm25"
-                and rag.get("retrieval_mode") == "local"
-                and rag.get("results")
-            )
-            checks.append(
-                {
-                    "step": "local_bm25_search",
-                    "passed": rag_passed,
-                    "http_status": rag_response.status_code,
-                    "provider": rag.get("provider"),
-                    "retrieval_mode": rag.get("retrieval_mode"),
-                    "result_count": len(rag.get("results") or []),
-                    "latency_ms": rag.get("latency_ms"),
                 }
             )
 

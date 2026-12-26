@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import base64
-import hmac
 import json
 import logging
 import re
@@ -11,7 +10,6 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, Header, Query, Request, Response, status
 from fastapi.responses import JSONResponse, StreamingResponse
-from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import delete, func, or_, select, text
 from sqlalchemy.exc import IntegrityError
 
@@ -36,13 +34,6 @@ from .contract_memory import (
     patch_memory_contract,
     update_consent,
 )
-from .contract_rag import (
-    ingest_contract,
-    ingestion_status,
-    rag_document_eligibility_conditions,
-    retire_document,
-    search_contract,
-)
 from .contract_schemas import (
     AnonymousAuthRequest,
     AnonymousAuthResponse,
@@ -61,13 +52,6 @@ from .contract_schemas import (
     MemoryList,
     MemoryPatchRequest,
     ProposalCommitResult,
-    RagIngestionAccepted,
-    RagIngestionStatus,
-    RagIngestRequest,
-    RagRetireReceipt,
-    RagRetireRequest,
-    RagSearchRequest,
-    RagSearchResponse,
     ReadyCheck,
     ReadyResponse,
     RejectProposalRequest,
@@ -113,8 +97,6 @@ from .orm import (
     MemoryRelation,
     MemoryVector,
     PlanVersion,
-    RagChunk,
-    RagDocument,
     SchemaMigration,
     SessionRow,
     TaskEvent,
@@ -127,7 +109,6 @@ from .orm import (
 from .orm import (
     Memory as MemoryRow,
 )
-from .providers import RAGFlowClient
 from .retention import expire_stale_clarifications
 from .schemas import (
     MemoryBulkPut as LegacyMemoryBulkPut,
@@ -173,7 +154,6 @@ ALLOWED_EVENTS = {
 IDEM_RE = re.compile(r"^[A-Za-z0-9._~:-]{16,128}$")
 PLAN_ETAG_RE = re.compile(r'^"plan-[1-9][0-9]*"$')
 MEM_ETAG_RE = re.compile(r'^"mem-[1-9][0-9]*"$')
-admin_bearer = HTTPBearer(auto_error=False)
 
 
 def _settings(request: Request) -> Settings:
@@ -482,42 +462,6 @@ def _rate_memory_write(request: Request, auth: SessionRow) -> None:
     )
 
 
-def _rate_rag_search(request: Request, auth: SessionRow) -> None:
-    settings = _settings(request)
-    enforce_rate_limit(
-        request,
-        rule="rag_search_scope_minute",
-        subject=f"scope:{auth.device_id}",
-        limit=settings.rag_search_rate_limit_per_minute,
-        window_seconds=60,
-    )
-    enforce_rate_limit(
-        request,
-        rule="rag_search_ip_minute",
-        subject=f"ip:{client_ip(request)}",
-        limit=settings.rag_search_ip_rate_limit_per_minute,
-        window_seconds=60,
-    )
-
-
-def _rate_rag_admin(request: Request, admin_hash: str) -> None:
-    settings = _settings(request)
-    enforce_rate_limit(
-        request,
-        rule="rag_admin_minute",
-        subject=f"admin:{admin_hash[:24]}",
-        limit=settings.rag_admin_rate_limit_per_minute,
-        window_seconds=60,
-    )
-    enforce_rate_limit(
-        request,
-        rule="rag_admin_ip_minute",
-        subject=f"ip:{client_ip(request)}",
-        limit=settings.rag_admin_rate_limit_per_minute,
-        window_seconds=60,
-    )
-
-
 def _rate_sse(request: Request, auth: SessionRow) -> None:
     enforce_rate_limit(
         request,
@@ -811,65 +755,7 @@ def ready(request: Request) -> ReadyResponse:
             ),
         )
 
-    # 5. Local/remote RAG baseline and explicit degraded/fallback state.
-    rag_now = utcnow()
-    rag_conditions = rag_document_eligibility_conditions(settings, rag_now)
-    with database.session() as session:
-        rag_docs = int(
-            session.scalar(select(func.count()).select_from(RagDocument).where(*rag_conditions))
-            or 0
-        )
-        rag_chunks = int(
-            session.scalar(
-                select(func.count())
-                .select_from(RagChunk)
-                .join(RagDocument, RagDocument.document_id == RagChunk.document_id)
-                .where(*rag_conditions)
-            )
-            or 0
-        )
-    rag_probe: dict[str, Any] | None = None
-    if not demo and settings.rag_active:
-        rag_probe = RAGFlowClient(settings).probe(
-            timeout_seconds=min(float(settings.ragflow_timeout_seconds), 2.0)
-        )
-    if not demo and settings.rag_active:
-        rag_healthy = bool(rag_probe and rag_probe.get("healthy"))
-        rag_ready = rag_healthy
-    else:
-        rag_healthy = None
-        rag_ready = bool(rag_docs > 0 and rag_chunks > 0)
-    rag_local_status = "ok" if rag_ready else "degraded"
-    rag_detail = (
-        "Local demo seed index; fixtures are explicitly non-realtime."
-        if demo and rag_ready
-        else (
-            (
-                "Configured RAGFlow provider probe succeeded."
-                if rag_healthy
-                else "Configured RAGFlow provider probe failed; search uses explicit local fallback."
-            )
-            if settings.rag_active
-            else (
-                "Local BM25-style index is empty in live mode; ingest reviewed documents."
-                if not rag_ready
-                else "Local BM25-style controlled index."
-            )
-        )
-    )
-    rag_local = ReadyCheck(
-        status=rag_local_status,
-        required=True,
-        code="LOCAL_SEED" if demo else ("RAGFLOW" if settings.rag_active else "LOCAL_BM25"),
-        latency_ms=int(rag_probe["latency_ms"]) if rag_probe is not None else None,
-        detail=rag_detail,
-    )
-    checks["rag_local"] = rag_local
-    checks["rag"] = rag_local.model_copy(
-        update={"status": "seed_demo" if demo and rag_ready else rag_local.status}
-    )
-
-    # 6. Granular model/map/weather readiness; missing live requirements are explicit errors.
+    # 5. Granular model/map/weather readiness; missing live requirements are explicit errors.
     missing = settings.live_missing_capabilities()
     checks["llm"] = ReadyCheck(
         status="error" if "llm" in missing else ("mock" if demo else "ok"),
@@ -917,19 +803,7 @@ def ready(request: Request) -> ReadyResponse:
             else ("Weather unavailable in demo." if demo else "Configured Open-Meteo provider.")
         ),
     )
-    if "rag" in missing:
-        checks["rag_local"] = ReadyCheck(
-            status="error",
-            required=True,
-            code="PROVIDER_UNAVAILABLE",
-            detail="Required RAGFlow configuration is incomplete.",
-        )
-        checks["rag"] = checks["rag_local"]
-        rag_ready = False
-
-    rag_degraded = bool(settings.rag_active and not rag_healthy)
-    local_rag_missing = bool(not demo and not settings.rag_active and not rag_ready)
-    top_level_degraded = bool(demo or rag_degraded or local_rag_missing)
+    top_level_degraded = demo
     capabilities: dict[str, Any] = {
         "planning": True,
         "edit_proposals": True,
@@ -941,18 +815,6 @@ def ready(request: Request) -> ReadyResponse:
         "worker_inline": settings.inline_worker,
         "worker_mode": worker_mode,
         "worker_observed": worker_observed,
-        "rag_provider": settings.provider_summary()["rag"]["active_provider"],
-        "configured_rag_provider": settings.rag_provider,
-        "retrieval_mode": (
-            "ragflow" if settings.rag_active else ("local_seed" if demo else "local")
-        ),
-        "rag_ready": rag_ready,
-        "rag_enabled": settings.rag_active,
-        "rag_healthy": rag_healthy,
-        "rag_fallback_active": bool(settings.rag_active and rag_healthy is False),
-        "rag_probe_code": rag_probe.get("code") if rag_probe is not None else None,
-        "local_documents": rag_docs,
-        "local_chunks": rag_chunks,
         "live_facts": not demo,
         "sse": True,
     }
@@ -1549,11 +1411,6 @@ def clear_memories_endpoint(
                 node="privacy_clear",
                 payload={"reason": "memory_collection_cleared", "error_code": "cancelled"},
             )
-        private_doc_ids = select(RagDocument.document_id).where(
-            RagDocument.device_id == auth.device_id
-        )
-        session.execute(delete(RagChunk).where(RagChunk.document_id.in_(private_doc_ids)))
-        session.execute(delete(RagDocument).where(RagDocument.device_id == auth.device_id))
         cleared_cache = (
             session.execute(delete(ToolCache).where(ToolCache.owner_key == auth.device_id)).rowcount
             or 0
@@ -1830,14 +1687,6 @@ def delete_anonymous_session(
             cleanup.execute(delete(Trip).where(Trip.trip_id.in_(trip_ids)))
         cleanup.execute(delete(EvidenceItem).where(EvidenceItem.device_id == scope))
         cleanup.execute(delete(MemoryRow).where(MemoryRow.device_id == scope))
-        cleanup.execute(
-            delete(RagChunk).where(
-                RagChunk.document_id.in_(
-                    select(RagDocument.document_id).where(RagDocument.device_id == scope)
-                )
-            )
-        )
-        cleanup.execute(delete(RagDocument).where(RagDocument.device_id == scope))
         cleanup.execute(delete(ToolCache).where(ToolCache.owner_key == scope))
         cleanup.execute(
             delete(IdempotencyKey).where(
@@ -3212,180 +3061,6 @@ def restore_version(
         session.close()
 
 
-@router.post(
-    "/rag/search",
-    response_model=RagSearchResponse,
-    tags=["RAG"],
-    operation_id="searchControlledKnowledge",
-)
-def rag_search(
-    payload: RagSearchRequest,
-    request: Request,
-    auth: SessionRow = Depends(authenticate),
-) -> RagSearchResponse:
-    _rate_rag_search(request, auth)
-    with _db(request).session() as session:
-        return search_contract(_settings(request), session, payload, device_scope_id=auth.device_id)
-
-
-def require_admin(
-    request: Request,
-    credentials: HTTPAuthorizationCredentials | None = Depends(admin_bearer),
-) -> str:
-    if credentials is None or credentials.scheme.lower() != "bearer":
-        raise ApiError(
-            401,
-            "ADMIN_AUTH_REQUIRED",
-            "A separate admin bearer token is required.",
-        )
-    settings = _settings(request)
-    expected = (
-        settings.rag_admin_token.get_secret_value()
-        if settings.rag_admin_token is not None
-        else None
-    )
-    if not expected:
-        raise ApiError(
-            401,
-            "ADMIN_AUTH_REQUIRED",
-            "RAG_ADMIN_TOKEN is not configured; admin ingest is disabled.",
-            retryable=False,
-        )
-    if not hmac.compare_digest(credentials.credentials, expected):
-        raise ApiError(
-            403,
-            "ADMIN_AUTH_REQUIRED",
-            "The supplied token is not the RAG admin credential.",
-        )
-    return token_hash(credentials.credentials)
-
-
-@router.post(
-    "/rag/ingest",
-    response_model=RagIngestionAccepted,
-    status_code=status.HTTP_202_ACCEPTED,
-    tags=["RAG"],
-    operation_id="ingestControlledKnowledge",
-)
-def rag_ingest(
-    payload: RagIngestRequest,
-    request: Request,
-    response: Response,
-    admin_hash: str = Depends(require_admin),
-    idempotency_key: str = Header(..., alias="Idempotency-Key"),
-) -> Any:
-    key = _validate_idem(idempotency_key)
-    _rate_rag_admin(request, admin_hash)
-    database = _db(request)
-    route = "POST /api/v1/rag/ingest"
-    scope = f"admin:{admin_hash[:24]}"
-    fingerprint = _request_fingerprint(request, payload.model_dump(mode="json"))
-    session = database.session()
-    try:
-        begin_write_transaction(session, database.engine)
-        replay = _idem_lookup(session, scope=scope, route=route, key=key, fingerprint=fingerprint)
-        if replay:
-            session.rollback()
-            return _json_response(replay[0], replay[1])
-        accepted = ingest_contract(_settings(request), session, payload, owner_key=admin_hash[:32])
-        body = accepted.model_dump(mode="json")
-        _idem_store(
-            session,
-            scope=scope,
-            route=route,
-            key=key,
-            fingerprint=fingerprint,
-            resource_type="rag_ingestion",
-            resource_id=accepted.ingestion_id,
-            status_code=202,
-            body=body,
-        )
-        session.commit()
-        response.headers["Location"] = accepted.status_url
-        return accepted
-    except IntegrityError as exc:
-        session.rollback()
-        raise ApiError(
-            409, "IDEMPOTENCY_IN_PROGRESS", "Concurrent idempotent request is in progress."
-        ) from exc
-    except Exception:
-        session.rollback()
-        raise
-    finally:
-        session.close()
-
-
-@router.get(
-    "/rag/ingestions/{ingestion_id}",
-    response_model=RagIngestionStatus,
-    tags=["RAG"],
-    operation_id="getKnowledgeIngestion",
-)
-def get_rag_ingestion(
-    ingestion_id: str,
-    request: Request,
-    _admin_hash: str = Depends(require_admin),
-) -> RagIngestionStatus:
-    _rate_rag_admin(request, _admin_hash)
-    with _db(request).session() as session:
-        return ingestion_status(session, ingestion_id)
-
-
-@router.post(
-    "/rag/documents/{document_id}/versions/{document_version}/retire",
-    response_model=RagRetireReceipt,
-    tags=["RAG"],
-    operation_id="retireKnowledgeDocumentVersion",
-)
-def retire_rag_document(
-    document_id: str,
-    document_version: int,
-    payload: RagRetireRequest,
-    request: Request,
-    _admin_hash: str = Depends(require_admin),
-    idempotency_key: str = Header(..., alias="Idempotency-Key"),
-) -> Any:
-    key = _validate_idem(idempotency_key)
-    _rate_rag_admin(request, _admin_hash)
-    database = _db(request)
-    route = "POST /api/v1/rag/documents/{document_id}/versions/{document_version}/retire"
-    scope = f"admin:{_admin_hash[:24]}"
-    fingerprint = _request_fingerprint(request, payload.model_dump(mode="json"))
-    session = database.session()
-    try:
-        begin_write_transaction(session, database.engine)
-        replay = _idem_lookup(session, scope=scope, route=route, key=key, fingerprint=fingerprint)
-        if replay:
-            session.rollback()
-            return _json_response(replay[0], replay[1])
-        receipt = retire_document(
-            session,
-            settings=_settings(request),
-            document_id=document_id,
-            document_version=document_version,
-            payload=payload,
-        )
-        body = receipt.model_dump(mode="json")
-        _idem_store(
-            session,
-            scope=scope,
-            route=route,
-            key=key,
-            fingerprint=fingerprint,
-            resource_type="rag_document",
-            resource_id=f"{document_id}:{document_version}",
-            status_code=200,
-            body=body,
-        )
-        session.commit()
-        return receipt
-    except Exception:
-        session.rollback()
-        raise
-    finally:
-        session.close()
-
-
 # ---------------------------------------------------------------------------
 # Compatibility aliases retained for the Android client's earlier freeze.
 # They are intentionally omitted from the frozen /openapi.json contract.
@@ -3516,101 +3191,3 @@ def compat_get_proposal(
         if proposal is None or trip is None or trip.device_id != auth.device_id:
             raise ApiError(404, "RESOURCE_NOT_FOUND", "Edit proposal was not found.")
         return proposal_contract(session, proposal, settings=_settings(request))
-
-
-@router.get("/rag/status", include_in_schema=False)
-def compat_rag_status(
-    request: Request,
-    auth: SessionRow = Depends(authenticate),
-) -> dict[str, Any]:
-    settings = _settings(request)
-    with _db(request).session() as session:
-        rag_now = utcnow()
-        rag_conditions = rag_document_eligibility_conditions(settings, rag_now)
-        docs = session.scalar(select(func.count()).select_from(RagDocument).where(*rag_conditions))
-        chunks = session.scalar(
-            select(func.count())
-            .select_from(RagChunk)
-            .join(RagDocument, RagDocument.document_id == RagChunk.document_id)
-            .where(*rag_conditions)
-        )
-        latest = session.scalar(select(func.max(RagDocument.updated_at)).where(*rag_conditions))
-        doc_count = int(docs or 0)
-        chunk_count = int(chunks or 0)
-        index_stamp = int(latest.timestamp()) if latest else 0
-        index_version = f"local-{doc_count}-{index_stamp}"
-        configured = settings.rag_active
-        demo = settings.app_mode == "demo"
-        probe = (
-            RAGFlowClient(settings).probe(
-                timeout_seconds=min(float(settings.ragflow_timeout_seconds), 2.0)
-            )
-            if configured
-            else None
-        )
-        rag_healthy = bool(probe and probe.get("healthy")) if configured else None
-        fallback_active = bool(configured and rag_healthy is False)
-        provider = (
-            "ragflow" if configured else ("local_seed" if demo and doc_count else "local_bm25")
-        )
-        retrieval_mode = (
-            "local"
-            if fallback_active
-            else ("ragflow" if configured else ("local_seed" if demo and doc_count else "local"))
-        )
-        ready = bool(rag_healthy) if configured else bool(doc_count > 0 and chunk_count > 0)
-        degraded = bool(
-            fallback_active
-            or (settings.rag_provider == "ragflow" and not configured)
-            or (not configured and not ready)
-        )
-        warnings = (
-            [
-                "RAGFlow 已配置且探测健康。"
-                if rag_healthy
-                else "RAGFlow 探测失败；当前显式降级到本地 BM25。"
-            ]
-            if configured
-            else (
-                ["RAGFlow 配置不完整，当前明确使用本地 BM25；未伪装为 RAGFlow。"]
-                if settings.rag_provider == "ragflow"
-                else (
-                    ["当前使用本地示例索引（demo_seed，非实时资料）。"]
-                    if demo and ready
-                    else ["本地受控知识库为空；实时检索未就绪。"]
-                )
-            )
-        )
-        return {
-            "provider": provider,
-            "retrieval_mode": retrieval_mode,
-            "degraded": degraded,
-            "ready": ready,
-            "configured_provider": settings.rag_provider,
-            "active_provider": "local_bm25" if fallback_active else provider,
-            "configured": configured,
-            "health": (
-                "healthy" if rag_healthy else ("degraded_fallback" if configured else "local")
-            ),
-            "fallback_active": fallback_active,
-            "probe_code": probe.get("code") if probe is not None else None,
-            "local_documents": doc_count,
-            "local_chunks": chunk_count,
-            "index_version": index_version,
-            "filters": [
-                "tags",
-                "source",
-                "version",
-                "document_id",
-                "is_demo_seed",
-                "provider",
-                "city_codes",
-                "region_codes",
-                "categories",
-                "entity_ids",
-                "language",
-                "as_of_date",
-                "source_classes",
-            ],
-            "warnings": warnings,
-        }

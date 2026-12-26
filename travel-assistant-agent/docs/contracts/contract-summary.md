@@ -1,13 +1,13 @@
 # 上线 v1 契约对齐摘要
 
 > 给 FastAPI 与 Android 的一页式开工说明｜2026-12-25  
-> 机器可读事实源：[api-v1.yaml](api-v1.yaml)｜设计与边界：[launch-v1.md](../architecture/launch-v1.md)、[memory-and-rag.md](../architecture/memory-and-rag.md)
+> 机器可读事实源：[api-v1.yaml](api-v1.yaml)｜设计与边界：[launch-v1.md](../architecture/launch-v1.md)、[memory.md](../architecture/memory.md)
 
 ## 1. 先冻结的 10 个不可变约定
 
 1. **模式由部署固定**：`APP_MODE=demo` 默认无 Key 可跑，所有结果标演示来源；`APP_MODE=live` 用真实 provider，缺必需依赖时 `/ready` 为 503，不静默拿 seed 冒充实时。响应中的 `mode/degraded/status` 必须如实填写。
 2. **匿名认证头**：普通 API 用 `Authorization: Bearer <access_token>`；服务端从 token 推导 `session_id/device_scope_id` 并验对象归属。只有 `/auth/anonymous` 无用户 Bearer，续期用 `X-Device-Credential`。
-3. **对象归属与清除**：`session_id` 是清除边界，`device_scope_id` 是长期记忆归属。资源不属于当前 scope 返回 404（单条记忆 `DELETE` 为防枚举而幂等返回 204）；`DELETE /sessions/{session_id}` 在同一事务中提交删除栅栏（scope 置不可写并切换/递增删除 epoch）、吊销凭据、撤销活动任务，再后台清理整个 scope 的行程、任务、事件、证据、记忆、任务 `graph_state`（契约兼容类别名 `checkpoints`，不代表官方 Checkpointer）、缓存和幂等正文。回执成功即表示逻辑栅栏已生效：任何在途 HTTP 请求、Worker、research/RAG 分支、缓存或幂等写入携带旧 epoch 都必须回滚/丢弃，不得在回执后重新提交任何旧 scope 数据；`pending_cleanup` 只表示物理清理尚未完成。
+3. **对象归属与清除**：`session_id` 是清除边界，`device_scope_id` 是长期记忆归属。资源不属于当前 scope 返回 404（单条记忆 `DELETE` 为防枚举而幂等返回 204）；`DELETE /sessions/{session_id}` 在同一事务中提交删除栅栏（scope 置不可写并切换/递增删除 epoch）、吊销凭据、撤销活动任务，再后台清理整个 scope 的行程、任务、事件、证据、记忆、任务 `graph_state`（契约兼容类别名 `checkpoints`，不代表官方 Checkpointer）、缓存和幂等正文。回执成功即表示逻辑栅栏已生效：任何在途 HTTP 请求、Worker、research 分支、缓存或幂等写入携带旧 epoch 都必须回滚/丢弃，不得在回执后重新提交任何旧 scope 数据；`pending_cleanup` 只表示物理清理尚未完成。
 4. **版本只追加**：已确认计划只来自不可变 `plan_versions`。首次规划提交 v1；确认提案提交 `current+1`；恢复历史版本也提交 `current+1` 并写 `restored_from`，不原地移动或删除历史。
 5. **确认前不生效**：编辑任务只产出 ready 提案；`confirm` 才提交新版本。`confirm/reject/restore` 不调用模型。未确认提案、任务草稿和 SSE 文本不得覆盖 `current_plan_version`。
 6. **版本与状态冲突分工**：计划用强 ETag `"plan-N"` 与 `If-Match`；不匹配返回 **412**。提案/任务/幂等键的状态冲突返回 **409**。记忆编辑用 `"mem-N"`，不匹配返回 **412**。不存在用 409 代替 412 的兼容分支。
@@ -67,10 +67,7 @@ generating -> ready -> confirmed
 | `DELETE /memories?confirm=true` | Bearer + Idem | 200 | 清全部长期记忆；立即不可召回并后台物理清 | 收到回执后刷新记忆页；另行提示工作/行程数据仍在 |
 | `PATCH/DELETE /memories/{memory_id}` | Bearer + Idem；PATCH +If-Match | 200 / 204 | 编辑递增 revision；删除幂等且不可召回；删除同时清除/脱敏含正文的幂等响应，原键重放不得回显 | 编辑冲突 412 时拉最新；删除后移出本地缓存 |
 | `DELETE /sessions/{session_id}` | 有效 Bearer + Idem | 200 | 仅有效未过期/未吊销凭据可执行破坏性清除；全 scope 逻辑清除、吊销凭据、写删除回执 | 收到回执后删除 `assistant_state.enc` 并清空 `TokenVault` 密文与 Keystore 密钥；失败进入受限重试 |
-| `POST /rag/search` | Bearer | 200 | 受控片段、来源/版本/有效期、degraded/fallback；选择 ragflow 但配置不完整时回退必须标 `degraded=true/fallback_from=ragflow` | 只把 RAG 知识作证据；实时事实显示“暂无/待核实” |
-| `POST /rag/ingest` | AdminBearer + Idem | 202 | 校验许可/审核、版本化入库、影子发布 | Android **不得**持有 token 或调用 |
-| `GET /rag/ingestions/{id}`、`POST .../retire` | AdminBearer | 200 | 查入库状态；下线后新检索失效并推进 index_version | Android 只消费搜索结果状态 |
-| `GET /health`、`GET /ready` | 无 | 200；ready 可 503 | 存活/就绪分离且无秘密；demo 无 Key 可 ready。canonical checks：`database/migrations/worker/memory/rag_local/llm/maps/weather`，均为真实探针；SQLite+inline 与 PostgreSQL+外部 Worker 共用语义 | 启动诊断展示模式/能力，不显示内部 URL、密钥或数据库信息 |
+| `GET /health`、`GET /ready` | 无 | 200；ready 可 503 | 存活/就绪分离且无秘密；demo 无 Key 可 ready。canonical checks：`database/migrations/worker/memory/llm/maps/weather`，均为真实探针；SQLite+inline 与 PostgreSQL+外部 Worker 共用语义 | 启动诊断展示模式/能力，不显示内部 URL、密钥或数据库信息 |
 
 ## 4. 核心 Schema 与客户端持有字段
 
@@ -96,7 +93,7 @@ generating -> ready -> confirmed
 - [ ] 建任务、写版本、置任务/提案终态、终态事件同一事务；提交前不可从 SSE 看到。
 - [ ] 完成规划用 `unique(created_by_task_id)`；确认用 `unique(source_proposal_id)`；cancel/confirm/expire 用条件更新。
 - [ ] queued/awaiting/running 编辑取消与 proposal=cancelled、active constraint 释放同事务；取消后同一 trip 可再次发起编辑。
-- [ ] 删除栅栏与所有 scoped write 用同一锁序/epoch CAS 线性化；DELETE 先提交栅栏再返回成功，在途已鉴权请求、research 分支、worker 落库、cache/RAG 索引与幂等响应写旧 epoch 均失败；清除回执后不存在可再提交/可见的旧 scope 数据。
+- [ ] 删除栅栏与所有 scoped write 用同一锁序/epoch CAS 线性化；DELETE 先提交栅栏再返回成功，在途已鉴权请求、research 分支、worker 落库、缓存与幂等响应写旧 epoch 均失败；清除回执后不存在可再提交/可见的旧 scope 数据。
 - [ ] Worker 租约 + attempt fencing + 数据库 `graph_state`；当前由 `finish_node` 记录 `node.finished` 与指标，领域变化/`graph_state` 在任务边界及提交事务中持久化，重启从任务边界恢复；不宣称全量单事务原子性或 LangGraph 官方逐节点 Checkpoint 重放；只读外调有限重试。
 - [ ] SSE 从持久 `task_events` 读取，`unique(task_id, seq)`；终态后 7 天保留；Redis 只能做 wakeup。
 - [ ] 删除先逻辑不可访问并推进 watermark/缓存失效，再后台物理清除；单条删除、全量清除、兼容 `/memories` 批量撤回/替换、到期自动清理与 session 清除均需同步清除或不可逆脱敏幂等响应正文，旧键重放不得回显已删内容；失败重试并告警。
@@ -114,8 +111,6 @@ Android：
 - [ ] `seq` 去重/连续性检查；缺号、乱序、未知事件、终态与快照矛盾时关闭流、重拉、再续传。
 - [ ] 确认/恢复前持久化意图；412 重新拉 current 与提案 diff，不静默合并；409 按当前状态收敛。
 - [ ] `assistant_state.enc` 与 `TokenVault` 密文只保存契约允许字段；删除回执后轮换/删除密钥并清除文件与 SharedPreferences，离线删除阻断旧数据继续使用。
-
-本地 RAG 口径：当前为数据库业务表 + 应用层 BM25-style 与元数据过滤，中文规范化词元由应用层可复现实现；不依赖 SQLite FTS5 虚表，也未启用本地向量模型。RAGFlow、embedding、rerank 均为可选 provider。
 
 同意记录口径：公开 DTO/ORM 使用 `consent_version`、`policy_version`、类别开关与时间，不定义 `consent_id`；任何类别变化递增 `consent_version` 并使召回缓存失效。
 
@@ -137,15 +132,13 @@ Android：
 | Schema/跨字段错误 | 422 `VALIDATION_ERROR` + `field_errors` | 字段级提示；不要重试同 body |
 | 限流/依赖不可用 | 429/503 + `Retry-After` | 仅在 `retryable=true` 时有上限退避；保留草稿和幂等键 |
 
-## 7. Mock、本地 RAG 与真实 Provider 降级规则
+## 7. Mock 与真实 Provider 降级规则
 
 | 条件 | 必须返回/表现 | 禁止行为 |
 | --- | --- | --- |
 | `APP_MODE=demo`，无任何 Key | `/health` 200；`/ready` 200/`mode=demo`/`degraded=true`；规划可完成并标 `source_class=seed_demo` | 不访问真实模型/路线；不宣称实时 |
-| demo 查询实时天气/票价/当前开放（含“会下雪吗 / 需要买票吗 / is the museum open”及同类中英文表达） | 任务/证据 `unavailable`、`degraded=true`；“暂无实时数据”；未知时效表达按 fail-closed 归入本行 | 不从 seed RAG 生成确定事实；不得误标 `not_time_sensitive` |
+| demo 查询实时天气/票价/当前开放（含“会下雪吗 / 需要买票吗 / is the museum open”及同类中英文表达） | 任务/证据 `unavailable`、`degraded=true`；“暂无实时数据”；未知时效表达按 fail-closed 归入本行 | 不从演示种子生成确定事实；不得误标 `not_time_sensitive` |
 | `APP_MODE=live` 缺必需 Key | `/ready` 503 的统一错误信封中列 capability 错误码；不接受会假成功的任务 | 不静默降级为 demo |
-| `live` 的 RAGFlow 不可用，本地有同 manifest 静态库 | `degraded=true`、`fallback_from=ragflow`、`retrieval_mode=local/local_seed`、保留真实引用 | 不伪装成 RAGFlow 结果；无覆盖不补造 |
-| `live` 选择 `RAG_PROVIDER=ragflow` 但缺配置 | `/ready` 报缺失 capability；搜索若回退本地必须 `degraded=true/fallback_from=ragflow` | 不得把配置不完整的回退标成 `degraded=false` |
 | `live` 实时 tool 部分失败 | 与硬约束无关项可标 `unverified/unavailable` 并继续；关键事实缺失可 `PROVIDER_UNAVAILABLE`/可控失败 | 不改写已完成证据、不用模型猜值 |
 | 两轮修复后仍违硬约束 | 任务 `failed`；返回 `unmet_constraints/partial_refs`；不建已确认版本 | 不返回 `plan.completed` 或伪装成功 |
 | 编辑任务成功 | `proposal.ready`、当前版本不变；确认后才有 vN+1 | 不在 `proposal.ready` 时改 Trip.current |
@@ -154,7 +147,7 @@ Android：
 ## 8. 两端联调 Definition of Done
 
 - **契约测试**：从 `api-v1.yaml` 生成/校验 DTO；后端响应通过 Schema；Android fixture 使用同一枚举与错误码；OpenAPI 3.1 validator 通过。
-- **固定样例**：表单首次规划、缺字段澄清恢复、取消/完成竞态、编辑 ready→确认、拒绝、过期/替代、412、409、恢复版本、记忆拒绝/授权/编辑/删除/清除、会话清除、RAG seed/fallback、SSE 重放。
-- **删除并发夹具**：规划已过鉴权、worker 已过节点边界、research/RAG 外部调用已发出、memory/cache 写入进行中时同时执行 session 清除；回执后旧 epoch 的所有提交均失败且不可查询/召回。
+- **固定样例**：表单首次规划、缺字段澄清恢复、取消/完成竞态、编辑 ready→确认、拒绝、过期/替代、412、409、恢复版本、记忆拒绝/授权/编辑/删除/清除、会话清除、SSE 重放。
+- **删除并发夹具**：规划已过鉴权、worker 已过节点边界、research 外部调用已发出、memory/cache 写入进行中时同时执行 session 清除；回执后旧 epoch 的所有提交均失败且不可查询/召回。
 - **演示路径**：无 Key 本地启动 → Android 主流程 → 确认版本 → 编辑提案 → 拒绝或确认 → 恢复 → 清除；每一步都能从服务端快照复核。
-- **性能口径**：记录首次规划/编辑 P50/P95、模型与工具调用、token、缓存命中、RAG top-k/rerank、修复次数与降级率；正确性门禁不通过时不得发布加速对比结论。
+- **性能口径**：记录首次规划/编辑 P50/P95、模型与工具调用、token、缓存命中、修复次数与降级率；正确性门禁不通过时不得发布加速对比结论。

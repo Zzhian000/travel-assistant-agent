@@ -3,8 +3,6 @@ package com.tripassistant.app.data.remote
 import android.util.Log
 import com.tripassistant.app.domain.model.TravelBrief
 import com.tripassistant.app.domain.model.MemoryDraft
-import com.tripassistant.app.domain.model.RagHit
-import com.tripassistant.app.domain.model.RagStatus
 import com.tripassistant.app.data.repository.SessionDeletionService
 import com.tripassistant.app.ui.ContractLabels
 import kotlinx.coroutines.Dispatchers
@@ -49,7 +47,7 @@ data class MemoryApiResult(
 
 class TravelApiClient(
     baseUrl: String,
-    private val applicationVersion: String = "1.0.0",
+    private val applicationVersion: String = "1.1.0",
     private val buildNumber: Int = 1,
 ) : SessionDeletionService {
     private val normalizedBase = normalizeBaseUrl(baseUrl)
@@ -369,40 +367,6 @@ class TravelApiClient(
         path = "/sessions/${sessionId.pathPart()}",
         extraHeaders = mapOf("Idempotency-Key" to idempotencyKey),
     )
-
-    suspend fun getRagStatus(): RagStatus {
-        val response: ReadyResponseDto = request(
-            method = "GET",
-            path = "/ready",
-            authenticated = false,
-        )
-        return RagContractMapper.fromReady(response)
-    }
-
-    suspend fun searchRag(query: String): Pair<List<RagHit>, List<String>> {
-        val response: RagSearchResponseDto = request(
-            method = "POST",
-            path = "/rag/search",
-            body = json.encodeToString(RagSearchRequestDto(query = query)),
-        )
-        val warnings = buildList {
-            if (response.coverage_note.isNotBlank()) add(response.coverage_note)
-            if (response.degraded) add("知识服务处于降级检索模式")
-        }
-        val hits = response.results.map {
-            RagHit(
-                chunkId = it.chunk_id,
-                documentId = it.document_id,
-                title = it.title,
-                snippet = it.snippet.ifBlank { it.text },
-                source = "${ContractLabels.sourceClass(it.source_class)} · ${ContractLabels.provider(response.provider)}",
-                score = it.score,
-                provider = response.provider,
-                isDemoSeed = it.source_class == "seed_demo",
-            )
-        }
-        return hits to warnings
-    }
 
     private suspend inline fun <reified T> request(
         method: String,

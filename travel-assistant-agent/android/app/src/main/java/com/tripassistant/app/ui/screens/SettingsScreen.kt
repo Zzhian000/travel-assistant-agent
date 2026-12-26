@@ -120,7 +120,7 @@ fun SettingsScreen(
                 )
                 ModeCard(
                     title = "后端模式",
-                    subtitle = "真实后端/记忆/RAG 接口",
+                    subtitle = "真实后端 / 记忆 / 行程接口",
                     icon = Icons.Rounded.Cloud,
                     selected = state.mode == AppMode.LIVE,
                     modifier = Modifier.weight(1f),
@@ -268,7 +268,7 @@ fun SettingsScreen(
                 color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.68f),
                 borderColor = Color.Transparent,
             ) {
-                BoundaryRow("客户端零供应商 Key", "模型、地图、天气、搜索与 RAG 管理密钥只在后端 secret 注入。")
+                BoundaryRow("客户端零供应商 Key", "模型、地图与天气密钥只在后端 secret 注入。")
                 BoundaryRow("日志不输出隐私正文", "匿名 Token、完整简报、记忆正文与原始证据不会写入日志。")
                 BoundaryRow("长期记忆显式授权", "拒绝授权仍可规划；删除/清空会覆盖本机持久化与检索结果。")
                 BoundaryRow("无登录能力边界", "匿名凭证绑定本机；换机、重装或清除后不可找回，这是无账号模式的安全取舍。")

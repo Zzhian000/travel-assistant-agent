@@ -167,7 +167,6 @@ fun TravelAssistantApp(viewModel: AppViewModel) {
                         onOpenEdit = { navController.navigate(AppRoutes.EDIT) },
                         onOpenVersions = { navController.navigate(AppRoutes.VERSIONS) },
                         onOpenMemories = { navController.navigate(AppRoutes.MEMORIES) },
-                        onOpenRag = { navController.navigate(AppRoutes.BUDGET) },
                     )
                 }
                 composable(AppRoutes.BRIEF) {
@@ -215,10 +214,7 @@ fun TravelAssistantApp(viewModel: AppViewModel) {
                 composable(AppRoutes.BUDGET) {
                     BudgetScreen(
                         trip = state.currentTrip,
-                        ragStatus = state.ragStatus,
-                        ragSearch = state.ragSearch,
                         errorBanner = state.errorBanner,
-                        onSearchRag = viewModel::searchRag,
                         onRetryConnection = viewModel::retryConnection,
                         onSwitchDemo = { viewModel.switchMode(AppMode.DEMO) },
                     )
@@ -301,7 +297,7 @@ fun TravelAssistantApp(viewModel: AppViewModel) {
             title = { Text("让行野记住你的旅行偏好？") },
             text = {
                 Text(
-                    "这是一次明确授权。开启后，偏好、语义约束与演示种子会保存在这台设备的匿名作用域中，供后续行程使用；你可以逐条查看、编辑、删除或清空。\n\n选择“仅本次会话”仍可使用全部规划、调整、RAG 与离线功能，不会保存长期记忆。",
+                    "这是一次明确授权。开启后，偏好、语义约束与演示种子会保存在这台设备的匿名作用域中，供后续行程使用；你可以逐条查看、编辑、删除或清空。\n\n选择“仅本次会话”仍可使用全部规划、调整与离线功能，不会保存长期记忆。",
                 )
             },
             confirmButton = {

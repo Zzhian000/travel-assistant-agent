@@ -314,67 +314,6 @@ class MemoryVector(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
 
 
-class RagDocument(Base):
-    __tablename__ = "rag_documents"
-    __table_args__ = (UniqueConstraint("owner_key", "content_hash", name="uq_rag_owner_content"),)
-
-    document_id: Mapped[str] = mapped_column(String(160), primary_key=True)
-    logical_id: Mapped[str | None] = mapped_column(String(128), index=True)
-    document_version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
-    owner_key: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
-    device_id: Mapped[str | None] = mapped_column(String(64), index=True)
-    session_id: Mapped[str | None] = mapped_column(String(64), index=True)
-    title: Mapped[str] = mapped_column(String(300), nullable=False)
-    content: Mapped[str] = mapped_column(Text, nullable=False)
-    source: Mapped[str] = mapped_column(String(512), nullable=False)
-    tags_json: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
-    version: Mapped[str] = mapped_column(String(64), nullable=False, default="1")
-    content_hash: Mapped[str] = mapped_column(String(64), nullable=False)
-    is_demo_seed: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
-    provider: Mapped[str] = mapped_column(String(64), nullable=False)
-    language: Mapped[str] = mapped_column(String(24), nullable=False, default="zh-CN")
-    source_class: Mapped[str] = mapped_column(String(32), nullable=False, default="seed_demo")
-    license: Mapped[str] = mapped_column(
-        String(160), nullable=False, default="LicenseRef-Demo-Fixture"
-    )
-    publisher: Mapped[str] = mapped_column(
-        String(200), nullable=False, default="Travel Assistant Demo"
-    )
-    authority: Mapped[str] = mapped_column(String(24), nullable=False, default="seed")
-    retrieved_at: Mapped[datetime | None] = mapped_column(DateTime)
-    valid_from: Mapped[datetime | None] = mapped_column(DateTime)
-    valid_until: Mapped[datetime | None] = mapped_column(DateTime)
-    city_codes_json: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
-    region_codes_json: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
-    categories_json: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
-    entity_ids_json: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
-    review_status: Mapped[str] = mapped_column(String(24), nullable=False, default="approved")
-    checksum: Mapped[str] = mapped_column(String(80), nullable=False, default="")
-    manifest_version: Mapped[str] = mapped_column(String(80), nullable=False, default="seed-demo-1")
-    external_ids_json: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
-    retired_at: Mapped[datetime | None] = mapped_column(DateTime)
-    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
-    updated_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
-
-
-class RagChunk(Base):
-    __tablename__ = "rag_chunks"
-    __table_args__ = (UniqueConstraint("document_id", "chunk_index"),)
-
-    chunk_id: Mapped[str] = mapped_column(String(64), primary_key=True)
-    document_id: Mapped[str] = mapped_column(
-        String(160),
-        ForeignKey("rag_documents.document_id", ondelete="CASCADE"),
-        nullable=False,
-        index=True,
-    )
-    chunk_index: Mapped[int] = mapped_column(Integer, nullable=False)
-    content: Mapped[str] = mapped_column(Text, nullable=False)
-    terms_json: Mapped[list[str]] = mapped_column(JSON, nullable=False)
-    length: Mapped[int] = mapped_column(Integer, nullable=False)
-    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
-
-
 class ToolCache(Base):
     __tablename__ = "tool_cache"
 
@@ -386,24 +325,6 @@ class ToolCache(Base):
     expires_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, index=True)
     hits: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     last_hit_at: Mapped[datetime | None] = mapped_column(DateTime)
-
-
-class RagIngestion(Base):
-    __tablename__ = "rag_ingestions"
-
-    ingestion_id: Mapped[str] = mapped_column(String(64), primary_key=True)
-    owner_key: Mapped[str] = mapped_column(String(128), nullable=False, index=True)
-    manifest_version: Mapped[str] = mapped_column(String(80), nullable=False)
-    status: Mapped[str] = mapped_column(String(24), nullable=False, default="indexing")
-    document_versions_json: Mapped[list[dict[str, Any]]] = mapped_column(
-        JSON, nullable=False, default=list
-    )
-    index_version: Mapped[str | None] = mapped_column(String(128))
-    accepted_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
-    started_at: Mapped[datetime | None] = mapped_column(DateTime)
-    finished_at: Mapped[datetime | None] = mapped_column(DateTime)
-    error_json: Mapped[dict[str, Any] | None] = mapped_column(JSON)
-    degraded: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
 
 
 class RateLimitBucket(Base):

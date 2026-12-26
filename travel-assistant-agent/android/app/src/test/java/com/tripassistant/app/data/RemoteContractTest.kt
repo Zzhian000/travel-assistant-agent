@@ -9,12 +9,8 @@ import com.tripassistant.app.data.remote.ItineraryPlanDto
 import com.tripassistant.app.data.remote.RemoteMappers
 import com.tripassistant.app.data.remote.RemoteMemoryDto
 import com.tripassistant.app.data.remote.MemorySourceDto
-import com.tripassistant.app.data.remote.ReadyCheckDto
-import com.tripassistant.app.data.remote.ReadyResponseDto
-import com.tripassistant.app.data.remote.RagContractMapper
 import com.tripassistant.app.data.remote.TravelApiClient
 import com.tripassistant.app.data.remote.TripSnapshotDto
-import com.tripassistant.app.domain.model.AppTab
 import com.tripassistant.app.domain.model.AppState
 import com.tripassistant.app.domain.BriefEngine
 import com.tripassistant.app.domain.TripLimits
@@ -70,36 +66,6 @@ class RemoteContractTest {
             base.copy(startDate = "2027-01-01", endDate = "2027-01-05"),
         )
         assertTrue(five.errors.containsKey("dates"))
-    }
-
-    @Test
-    fun `ready contract maps RAG status without legacy rag status endpoint`() {
-        val ready = ReadyResponseDto(
-            degraded = true,
-            checks = mapOf(
-                "rag_local" to ReadyCheckDto(status = "ok"),
-            ),
-            capabilities = buildJsonObject {
-                put("rag_provider", "local_seed")
-                put("local_documents", 5)
-                put("local_chunks", 12)
-            },
-        )
-        val mapped = RagContractMapper.fromReady(ready)
-        assertTrue(mapped.configured)
-        assertEquals("local_seed", mapped.activeProvider)
-        assertEquals(5, mapped.localDocuments)
-        assertEquals(12, mapped.localChunks)
-        assertTrue(mapped.degraded)
-
-        val legacyCheckName = ready.copy(
-            checks = mapOf("rag" to ReadyCheckDto(status = "seed_demo")),
-            capabilities = buildJsonObject { put("rag_provider", "local_seed") },
-        )
-        val legacyMapped = RagContractMapper.fromReady(legacyCheckName)
-        assertTrue(legacyMapped.configured)
-        assertEquals(-1, legacyMapped.localDocuments)
-        assertEquals("home", AppTab.TRIPS.route)
     }
 
     @Test

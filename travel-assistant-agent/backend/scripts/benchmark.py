@@ -164,7 +164,6 @@ def run_benchmark(samples: int) -> dict[str, Any]:
             llm_provider="deterministic_local",
             map_provider="local_demo",
             weather_provider="local_demo",
-            rag_provider="local",
             api_ip_rate_limit_per_minute=api_ip_minute_limit,
             auth_rate_limit_per_minute=auth_minute_limit,
             auth_rate_limit_per_hour=auth_hour_limit,
@@ -205,7 +204,6 @@ def run_benchmark(samples: int) -> dict[str, Any]:
             "llm_provider": "deterministic_local",
             "map_provider": "local_demo",
             "weather_provider": "local_demo",
-            "rag_provider": "local",
             "network_calls": 0,
             "benchmark_rate_limit_config": {
                 "api_ip_rate_limit_per_minute": api_ip_minute_limit,

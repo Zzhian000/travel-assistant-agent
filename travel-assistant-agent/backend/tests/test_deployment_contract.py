@@ -64,7 +64,6 @@ def test_compose_default_is_zero_key_split_worker_without_duplicate_inline():
     assert "TASK_EVENT_RETENTION_DAYS" in anchor
     assert "SSE_RETENTION_DAYS" in anchor
     assert "IDEMPOTENCY_TTL_HOURS" in anchor
-    assert "RAG_ADMIN_TOKEN" in anchor
     for db_key in ("DB_HOST", "DB_PORT", "DB_USER", "DB_PASSWORD", "DB_NAME"):
         assert db_key in services["api-postgres"]["environment"]
         assert db_key in services["worker-postgres"]["environment"]
@@ -207,13 +206,10 @@ def test_postgres_baseline_sql_is_repeatable_and_matches_expanded_orm():
         "ADD COLUMN IF NOT EXISTS expires_at",
         "ADD COLUMN IF NOT EXISTS attempt_started_at",
         "ADD COLUMN IF NOT EXISTS owner_key",
-        "ADD COLUMN IF NOT EXISTS external_ids_json",
         "ON CONFLICT (version) DO NOTHING",
         "CREATE UNIQUE INDEX IF NOT EXISTS ix_tasks_active_key",
     ]
     for statement in required:
         assert statement in sql
-    assert sql.index("ALTER TABLE rag_documents") < sql.index(
-        "CREATE INDEX IF NOT EXISTS ix_idempotency_keys_expires_at"
-    )
+    assert "CREATE INDEX IF NOT EXISTS ix_idempotency_keys_expires_at" in sql
     assert not re.search(r"\bDROP\s+(?:TABLE|COLUMN|INDEX)\b", sql, re.I)

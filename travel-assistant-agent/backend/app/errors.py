@@ -56,7 +56,6 @@ def user_message_key_for(code: str) -> str:
         "RATE_LIMITED": "error.rate_limited",
         "PROVIDER_UNAVAILABLE": "error.provider.unavailable",
         "DEPENDENCY_NOT_READY": "error.dependency.not_ready",
-        "RAG_UNAVAILABLE": "error.rag.unavailable",
         "MEMORY_UNAVAILABLE": "error.memory.unavailable",
         "RESTORE_NOOP": "error.restore.noop",
     }

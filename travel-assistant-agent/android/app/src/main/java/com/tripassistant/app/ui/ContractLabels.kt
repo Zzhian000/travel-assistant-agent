@@ -83,11 +83,7 @@ object ContractLabels {
     fun provider(value: String): String = when (value) {
         "local_demo" -> "本地演示"
         "deterministic_local" -> "确定性快路径"
-        "local_seed" -> "本地受控种子"
-        "local_bm25" -> "本地 BM25-style"
-        "local" -> "本地检索"
         "user_input" -> "用户简报"
-        "ragflow" -> "RAGFlow"
         "unavailable" -> "暂不可用"
         else -> "受控服务"
     }

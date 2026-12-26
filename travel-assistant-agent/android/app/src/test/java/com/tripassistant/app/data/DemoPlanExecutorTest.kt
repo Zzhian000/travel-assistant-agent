@@ -97,7 +97,7 @@ class DemoPlanExecutorTest {
         assertFalse(secondPlanText.contains("西湖"))
         assertFalse(secondPlanText.contains("湖滨"))
         assertFalse(secondPlanText.contains("龙翔桥"))
-        assertFalse(secondPlanText.contains("seed-rag-westlake"))
+        assertFalse(secondPlanText.contains("seed-guide-westlake"))
         assertTrue(secondPlanText.contains("宽窄巷子"))
         assertEquals(
             listOf("seed-coverage-gap", "seed-map-demo", "seed-policy-pace"),

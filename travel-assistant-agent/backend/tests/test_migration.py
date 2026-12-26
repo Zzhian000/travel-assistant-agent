@@ -8,7 +8,7 @@ from sqlalchemy import inspect, select
 
 from app.config import Settings
 from app.database import Database
-from app.orm import Base, RagDocument, SchemaMigration
+from app.orm import Base, SchemaMigration, ToolCache
 
 
 def test_migration_is_repeatable_and_expands_legacy_sqlite(tmp_path):
@@ -27,6 +27,35 @@ def test_migration_is_repeatable_and_expands_legacy_sqlite(tmp_path):
         "INSERT INTO device_settings(device_id, memory_enabled, updated_at) VALUES (?, ?, ?)",
         ("dsc_legacy", 1, "2026-12-01T00:00:00"),
     )
+    connection.execute(
+        """
+        CREATE TABLE tool_cache (
+            cache_key VARCHAR(64) PRIMARY KEY,
+            owner_key VARCHAR(64),
+            provider VARCHAR(64) NOT NULL,
+            value_json JSON NOT NULL,
+            created_at TIMESTAMP NOT NULL,
+            expires_at TIMESTAMP NOT NULL,
+            hits INTEGER NOT NULL,
+            last_hit_at TIMESTAMP
+        )
+        """
+    )
+    connection.execute(
+        "INSERT INTO tool_cache VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        (
+            "legacy-rag-cache",
+            "dsc_legacy",
+            "rag:contract_search",
+            "{}",
+            "2026-12-01T00:00:00",
+            "2027-12-01T00:00:00",
+            0,
+            None,
+        ),
+    )
+    for table in ("rag_documents", "rag_chunks", "rag_ingestions"):
+        connection.execute(f"CREATE TABLE {table} (id VARCHAR(64) PRIMARY KEY)")
     connection.commit()
     connection.close()
 
@@ -53,24 +82,18 @@ def test_migration_is_repeatable_and_expands_legacy_sqlite(tmp_path):
         } <= columns
         task_columns = {column["name"] for column in inspect(database.engine).get_columns("tasks")}
         assert {"active_key", "status_version", "cancel_requested_at", "started_at"} <= task_columns
-        rag_columns = {
-            column["name"] for column in inspect(database.engine).get_columns("rag_documents")
-        }
-        assert {
-            "logical_id",
-            "document_version",
-            "source_class",
-            "review_status",
-            "checksum",
-            "manifest_version",
-        } <= rag_columns
+        assert not {
+            "rag_documents",
+            "rag_chunks",
+            "rag_ingestions",
+        } & set(inspect(database.engine).get_table_names())
         with database.session() as session:
             migrations = list(session.scalars(select(SchemaMigration)).all())
-            documents = list(session.scalars(select(RagDocument)).all())
-            assert [row.version for row in migrations] == ["001_initial"]
-            assert len(documents) == 3
-            assert all(row.source_class == "seed_demo" for row in documents)
-            assert all(row.review_status == "approved" for row in documents)
+            assert [row.version for row in migrations] == [
+                "001_initial",
+                "003_remove_legacy_retrieval",
+            ]
+            assert session.scalars(select(ToolCache)).all() == []
     finally:
         database.dispose()
 
@@ -90,13 +113,15 @@ def test_sql_baseline_contains_repeatable_guards():
         "plan_versions",
         "change_proposals",
         "memories",
-        "rag_documents",
         "idempotency_keys",
     ]:
         assert f"CREATE TABLE IF NOT EXISTS {table}" in sql
+    assert "rag_documents" not in sql.lower()
+    assert "rag_chunks" not in sql.lower()
+    assert "rag_ingestions" not in sql.lower()
 
 
-def test_postgresql_hash_resource_and_rag_widths_match_orm_and_forward_migration():
+def test_postgresql_hash_resource_and_evidence_widths_match_orm_and_forward_migration():
     migrations = Path(__file__).resolve().parents[2] / "migrations"
     baseline = (migrations / "001_initial.sql").read_text(encoding="utf-8")
     forward = (migrations / "002_round4_fences_and_widths.sql").read_text(encoding="utf-8")
@@ -106,9 +131,6 @@ def test_postgresql_hash_resource_and_rag_widths_match_orm_and_forward_migration
         ("idempotency_keys", "request_hash"): 80,
         ("idempotency_keys", "resource_id"): 200,
         ("evidence_items", "title"): 300,
-        ("rag_documents", "document_id"): 160,
-        ("rag_documents", "title"): 300,
-        ("rag_chunks", "document_id"): 160,
     }
 
     orm_widths = {

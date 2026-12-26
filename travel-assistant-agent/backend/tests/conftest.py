@@ -25,11 +25,9 @@ def app(tmp_path: Path):
         sse_heartbeat_seconds=0.05,
         proposal_ttl_seconds=3600,
         memory_default_enabled=False,
-        rag_admin_token="test-admin-token-0123456789abcdef",
         llm_provider="deterministic_local",
         map_provider="local_demo",
         weather_provider="local_demo",
-        rag_provider="local",
     )
     application = create_app(settings)
     yield application

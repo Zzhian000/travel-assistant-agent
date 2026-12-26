@@ -48,8 +48,6 @@ class ContractLabelsTest {
         assertEquals("已暂停", ContractLabels.memoryStatus("paused"))
         assertEquals("行程已完成", ContractLabels.taskEvent("plan.completed"))
         assertEquals("约束校验", ContractLabels.taskNode("validate"))
-        assertEquals("本地 BM25-style", ContractLabels.provider("local_bm25"))
-        assertEquals("本地受控种子", ContractLabels.provider("local_seed"))
         assertFalse(ContractLabels.errorKey("error.proposal.generation_failed")!!.contains("error."))
         assertFalse(ContractLabels.errorKey("error.task.hard_constraint_failed")!!.contains("error."))
         assertFalse(ContractLabels.eventMessage("warning.weather.unavailable").contains("warning."))

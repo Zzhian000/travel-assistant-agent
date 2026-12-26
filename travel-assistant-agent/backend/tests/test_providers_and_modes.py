@@ -4,19 +4,15 @@ import json
 import logging
 from pathlib import Path
 
-import pytest
 from conftest import auth_headers, authenticate, drain_worker, full_brief
 from fastapi.testclient import TestClient
 
 from app.config import Settings
 from app.contract_memory import _ttl_days
-from app.contract_rag import search_contract
-from app.contract_schemas import RagSearchRequest
 from app.database import Database
-from app.errors import ApiError
 from app.graph import _schedule_day
 from app.main import create_app
-from app.providers import ProviderHub, RAGFlowClient
+from app.providers import ProviderHub
 
 
 def test_environment_overrides_canonical_names_aliases_and_secret_redaction(monkeypatch):
@@ -36,13 +32,6 @@ def test_environment_overrides_canonical_names_aliases_and_secret_redaction(monk
         "AMAP_API_KEY",
         "WEATHER_PROVIDER",
         "OPEN_METEO_BASE_URL",
-        "RAG_PROVIDER",
-        "RAG_ADMIN_TOKEN",
-        "RAGFLOW_BASE_URL",
-        "RAGFLOW_API_KEY",
-        "RAGFLOW_DATASET_ID",
-        "RAGFLOW_ASSISTANT_ID",
-        "RAGFLOW_TIMEOUT_SECONDS",
     }
     for key in managed_keys:
         monkeypatch.delenv(key, raising=False)
@@ -58,13 +47,6 @@ def test_environment_overrides_canonical_names_aliases_and_secret_redaction(monk
     monkeypatch.setenv("AMAP_API_KEY", "env-amap-secret-001")
     monkeypatch.setenv("WEATHER_PROVIDER", "open_meteo")
     monkeypatch.setenv("OPEN_METEO_BASE_URL", "https://weather.example.invalid/v1")
-    monkeypatch.setenv("RAG_PROVIDER", "ragflow")
-    monkeypatch.setenv("RAG_ADMIN_TOKEN", "env-admin-secret-001")
-    monkeypatch.setenv("RAGFLOW_BASE_URL", "https://ragflow.example.invalid")
-    monkeypatch.setenv("RAGFLOW_API_KEY", "env-ragflow-secret-001")
-    monkeypatch.setenv("RAGFLOW_DATASET_ID", "dataset-env")
-    monkeypatch.setenv("RAGFLOW_ASSISTANT_ID", "assistant-env")
-    monkeypatch.setenv("RAGFLOW_TIMEOUT_SECONDS", "7.5")
 
     settings = Settings(_env_file=None)
     assert settings.map_provider == "amap"
@@ -76,17 +58,9 @@ def test_environment_overrides_canonical_names_aliases_and_secret_redaction(monk
     assert settings.llm_model == "env-model"
     assert settings.amap_api_key.get_secret_value() == "env-amap-secret-001"
     assert settings.weather_provider == "open_meteo"
-    assert settings.rag_provider == "ragflow"
-    assert settings.rag_admin_token.get_secret_value() == "env-admin-secret-001"
-    assert settings.ragflow_base_url == "https://ragflow.example.invalid"
-    assert settings.ragflow_api_key.get_secret_value() == "env-ragflow-secret-001"
-    assert settings.ragflow_dataset_id == "dataset-env"
-    assert settings.ragflow_assistant_id == "assistant-env"
-    assert settings.ragflow_timeout_seconds == 7.5
     assert settings.provider_summary()["llm"]["active_provider"] == "openai_compatible"
     assert settings.provider_summary()["maps"]["active_provider"] == "amap"
     assert settings.provider_summary()["weather"]["active_provider"] == "open_meteo"
-    assert settings.provider_summary()["rag"]["active_provider"] == "ragflow"
     assert _ttl_days(settings, "preference") == 90
     assert _ttl_days(settings, "semantic") == 120
     assert _ttl_days(settings, "episodic") == 120
@@ -94,8 +68,6 @@ def test_environment_overrides_canonical_names_aliases_and_secret_redaction(monk
     for secret in [
         "env-llm-secret-001",
         "env-amap-secret-001",
-        "env-admin-secret-001",
-        "env-ragflow-secret-001",
     ]:
         assert secret not in safe_text
 
@@ -190,7 +162,6 @@ def test_openai_planner_accepts_fenced_json_from_compatible_model(tmp_path, monk
         map_provider="amap",
         amap_api_key="test-map-key",
         weather_provider="open_meteo",
-        rag_provider="local",
     )
     database = Database(settings)
     database.init()
@@ -273,7 +244,6 @@ def test_demo_ignores_keys_and_live_readiness_fails_closed(tmp_path):
     assert summary["llm"]["active_provider"] == "deterministic_local"
     assert summary["maps"]["active_provider"] == "local_demo"
     assert summary["weather"]["active_provider"] == "local_demo"
-    assert summary["rag"]["active_provider"] == "local_seed"
     serialized = json.dumps(summary, ensure_ascii=False)
     assert "super-secret-demo-key" not in serialized
     assert "secret-amap-key" not in serialized
@@ -284,7 +254,6 @@ def test_demo_ignores_keys_and_live_readiness_fails_closed(tmp_path):
         llm_provider="deterministic_local",
         map_provider="local_demo",
         weather_provider="local_demo",
-        rag_provider="local",
     )
     missing_app = create_app(live_missing)
     try:
@@ -322,7 +291,6 @@ def test_demo_ignores_keys_and_live_readiness_fails_closed(tmp_path):
         map_provider="amap",
         amap_api_key="test-amap-secret",
         weather_provider="open_meteo",
-        rag_provider="local",
     )
     ready_app = create_app(live_ready)
     try:
@@ -331,8 +299,9 @@ def test_demo_ignores_keys_and_live_readiness_fails_closed(tmp_path):
             assert response.status_code == 200
             body = response.json()
             assert body["mode"] == "live"
-            assert body["degraded"] is True
-            assert body["capabilities"]["rag_ready"] is False
+            assert body["degraded"] is False
+            assert body["capabilities"]["planning"] is True
+            assert body["capabilities"]["long_term_memory"] is True
             assert "test-live-model-secret" not in response.text
     finally:
         ready_app.state.worker.stop()
@@ -350,7 +319,6 @@ def test_openai_and_amap_failures_degrade_without_leaking_secrets(tmp_path, monk
         map_provider="amap",
         amap_api_key="never-log-this-map-key",
         weather_provider="open_meteo",
-        rag_provider="local",
         worker_max_attempts=1,
     )
     database = Database(settings)
@@ -397,7 +365,7 @@ def test_openai_and_amap_failures_degrade_without_leaking_secrets(tmp_path, monk
         database.dispose()
 
 
-def test_open_meteo_real_shape_and_ragflow_fallback(tmp_path, monkeypatch):
+def test_open_meteo_real_shape(tmp_path, monkeypatch):
     settings = Settings(
         database_url=f"sqlite:///{tmp_path / 'weather.db'}",
         app_mode="live",
@@ -408,10 +376,6 @@ def test_open_meteo_real_shape_and_ragflow_fallback(tmp_path, monkeypatch):
         map_provider="amap",
         amap_api_key="map-key",
         weather_provider="open_meteo",
-        rag_provider="ragflow",
-        ragflow_base_url="https://ragflow.invalid",
-        ragflow_api_key="ragflow-key",
-        ragflow_dataset_id="dataset-1",
     )
     database = Database(settings)
     database.init()
@@ -464,121 +428,8 @@ def test_open_meteo_real_shape_and_ragflow_fallback(tmp_path, monkeypatch):
             assert ev["normalized"]["forecast"][0]["temperature_max_c"] == 22.5
             assert "api.open-meteo.com" in calls[0][0]
             assert any("forecast" in url for url, _ in calls)
-
-        def fake_post(*args, **kwargs):
-            raise RuntimeError("ragflow unavailable")
-
-        monkeypatch.setattr(providers.httpx, "post", fake_post)
-        with database.session() as session:
-            fallback = search_contract(
-                settings,
-                session,
-                RagSearchRequest(query="杭州 博物馆", allow_fallback=True),
-                device_scope_id="dsc_weather_test",
-            )
-            assert fallback.degraded is True
-            assert fallback.fallback_from == "ragflow"
-            assert fallback.retrieval_mode == "local"
-            assert "RAGFlow unavailable" in fallback.coverage_note
-            with pytest.raises(ApiError) as error:
-                search_contract(
-                    settings,
-                    session,
-                    RagSearchRequest(query="杭州 博物馆", allow_fallback=False),
-                    device_scope_id="dsc_weather_test",
-                )
-            assert error.value.status_code == 503
-            assert error.value.code == "RAG_UNAVAILABLE"
     finally:
         database.dispose()
-
-
-def test_ragflow_adapter_uses_public_shapes(monkeypatch):
-    settings = Settings(
-        app_mode="live",
-        rag_provider="ragflow",
-        ragflow_base_url="https://ragflow.invalid/base",
-        ragflow_api_key="test-ragflow-secret",
-        ragflow_dataset_id="dataset-abc",
-        llm_provider="openai_compatible",
-        llm_base_url="https://llm.invalid",
-        llm_api_key="x",
-        llm_model="m",
-        map_provider="amap",
-        amap_api_key="m",
-        weather_provider="open_meteo",
-    )
-    captured = []
-
-    class FakeResponse:
-        def __init__(self, payload):
-            self.payload = payload
-
-        def raise_for_status(self):
-            return None
-
-        def json(self):
-            return self.payload
-
-    def fake_post(url, **kwargs):
-        captured.append((url, kwargs))
-        if url.endswith("/retrieval"):
-            return FakeResponse(
-                {
-                    "code": 0,
-                    "data": {
-                        "chunks": [
-                            {
-                                "id": "chunk-1",
-                                "document_id": "doc-1",
-                                "document_name": "Title",
-                                "content": "RAGFlow answer",
-                                "similarity": 0.91,
-                                "document_metadata": {
-                                    "logical_document_id": "doc-1",
-                                    "document_version": 1,
-                                    "checksum": "sha256:" + "b" * 64,
-                                    "manifest_version": "ragflow-manifest-v1",
-                                    "source_uri": "https://example.invalid/ragflow-source",
-                                    "source_class": "curated_guide",
-                                    "authority": "curated",
-                                    "review_status": "approved",
-                                    "license": "CC-BY-4.0",
-                                    "language": "zh-CN",
-                                    "valid_from": "2026-01-01T00:00:00Z",
-                                    "valid_until": "2030-12-31T00:00:00Z",
-                                },
-                            }
-                        ]
-                    },
-                }
-            )
-        if url.endswith("/documents"):
-            return FakeResponse({"code": 0, "data": [{"id": "rag-doc-1"}]})
-        return FakeResponse({"code": 0, "data": {"parsed": True}})
-
-    import app.providers as providers
-
-    monkeypatch.setattr(providers.httpx, "post", fake_post)
-    client = RAGFlowClient(settings)
-    results = client.search("杭州", 5, {})
-    assert results[0]["provider"] == "ragflow"
-    assert results[0]["chunk_id"] == "chunk-1"
-    assert captured[0][0] == "https://ragflow.invalid/base/api/v1/retrieval"
-    assert captured[0][1]["headers"]["Authorization"] == "Bearer test-ragflow-secret"
-    assert captured[0][1]["json"]["dataset_ids"] == ["dataset-abc"]
-
-    ingested = client.ingest(
-        title="Test Title",
-        content="content",
-        source="https://example.invalid/source",
-        tags=["guide"],
-        version="1",
-    )
-    assert ingested["document_ids"] == ["rag-doc-1"]
-    assert captured[1][0].endswith("/api/v1/datasets/dataset-abc/documents")
-    assert captured[2][0].endswith("/api/v1/datasets/dataset-abc/chunks")
-    assert "test-ragflow-secret" not in json.dumps(ingested)
 
 
 def test_same_scope_tool_cache_hits_on_second_plan(app, client):

@@ -405,30 +405,19 @@ def evidence_to_contract(evidence: dict[str, Any], mode: str) -> EvidenceItem:
         source_type = "user_input" if provider == "user_input" else "place_tool"
     elif kind == "weather":
         source_type = "weather_tool"
-    elif kind == "rag":
-        source_type = "rag"
     elif kind == "route":
         source_type = "route_tool"
     else:
         source_type = "deterministic_rule"
     if provider == "user_input":
         source_class = "user_provided"
-    elif provider in {"local_demo", "local_bm25"} and evidence.get("status") in {
+    elif provider == "local_demo" and evidence.get("status") in {
         "demo",
         "unverified",
     }:
         source_class = "seed_demo"
     elif evidence.get("status") == "estimated":
         source_class = "estimated"
-    elif kind == "rag":
-        source_class = normalized.get("source_class") or "curated_guide"
-        if source_class not in {
-            "official",
-            "curated_guide",
-            "seed_demo",
-            "user_provided_controlled",
-        }:
-            source_class = "curated_guide"
     else:
         source_class = "live_provider"
     content = str(evidence.get("content") or "")
@@ -443,15 +432,6 @@ def evidence_to_contract(evidence: dict[str, Any], mode: str) -> EvidenceItem:
     ]
     if not coverage:
         coverage = ["content"]
-    document_id = normalized.get("document_id") or normalized.get("source_record_id")
-    if kind != "rag":
-        document_id = None
-    doc_version: int | None = None
-    if kind == "rag" and normalized.get("version") is not None:
-        try:
-            doc_version = int(normalized["version"])
-        except (TypeError, ValueError):
-            doc_version = 1
     applied: list[date] = []
     for raw_date in evidence.get("applicable_dates") or []:
         try:
@@ -495,9 +475,6 @@ def evidence_to_contract(evidence: dict[str, Any], mode: str) -> EvidenceItem:
         mode="demo" if mode == "demo" else "live",
         degraded=(mode == "demo" or status in {"unavailable", "unverified"}),
         citation_label=f"{provider} · {evidence.get('title')}",
-        document_id=document_id,
-        document_version=doc_version,
-        chunk_id=normalized.get("chunk_id") if kind == "rag" else None,
         content_sha256=raw_hash,
     )
 

@@ -97,7 +97,7 @@ object DemoPlanExecutor {
         DemoScriptStep(1, "task.queued", "", "任务已进入队列"),
         DemoScriptStep(2, "node.started", "brief", "正在理解旅行简报"),
         DemoScriptStep(3, "node.finished", "brief", "简报结构已提取，未使用模型补猜字段"),
-        DemoScriptStep(4, "node.started", "retrieve", "并行检索已授权记忆与受控知识库"),
+        DemoScriptStep(4, "node.started", "retrieve", "并行检索已授权记忆与演示路线信息"),
         DemoScriptStep(5, "node.finished", "retrieve", "检索完成：保留来源、有效期与覆盖范围"),
         DemoScriptStep(6, "node.started", "build", "正在编排每日时间线、交通腿与住宿区域"),
         DemoScriptStep(7, "node.finished", "build", "候选行程已生成，锁定项保持不变"),
@@ -109,7 +109,7 @@ object DemoPlanExecutor {
 
     fun clarifiedSteps(): List<DemoScriptStep> = listOf(
         DemoScriptStep(4, "node.finished", "brief", "已补齐关键信息，继续同一任务"),
-        DemoScriptStep(5, "node.started", "retrieve", "并行检索已授权记忆与受控知识库"),
+        DemoScriptStep(5, "node.started", "retrieve", "并行检索已授权记忆与演示路线信息"),
         DemoScriptStep(6, "node.finished", "retrieve", "检索完成：保留来源、有效期与覆盖范围"),
         DemoScriptStep(7, "node.started", "build", "正在编排每日时间线、交通腿与住宿区域"),
         DemoScriptStep(8, "node.finished", "build", "候选行程已生成，锁定项保持不变"),

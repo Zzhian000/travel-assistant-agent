@@ -200,26 +200,22 @@ class Database:
                 raw.close()
         self._create_all_with_retry()
         self._apply_expand_columns()
-        # Ledger completion and demo seeding share one transaction. If seeding
-        # is interrupted, the marker is absent and the next startup retries the
-        # whole idempotent seed sequence.
+        # Record applied migrations only after all tables and cleanup are ready.
         with self.SessionLocal.begin() as session:
-            from .rag_service import seed_demo_documents
-
-            seed_demo_documents(session, self.settings)
-            session.execute(
-                text(
-                    "INSERT INTO schema_migrations (version, applied_at) "
-                    "SELECT :insert_version, :applied_at "
-                    "WHERE NOT EXISTS ("
-                    "SELECT 1 FROM schema_migrations WHERE version = :existing_version)"
-                ),
-                {
-                    "insert_version": "001_initial",
-                    "existing_version": "001_initial",
-                    "applied_at": utcnow(),
-                },
-            )
+            for version in ("001_initial", "003_remove_legacy_retrieval"):
+                session.execute(
+                    text(
+                        "INSERT INTO schema_migrations (version, applied_at) "
+                        "SELECT :insert_version, :applied_at "
+                        "WHERE NOT EXISTS ("
+                        "SELECT 1 FROM schema_migrations WHERE version = :existing_version)"
+                    ),
+                    {
+                        "insert_version": version,
+                        "existing_version": version,
+                        "applied_at": utcnow(),
+                    },
+                )
 
     def _create_all_with_retry(self) -> None:
         for attempt in range(4):
@@ -266,27 +262,6 @@ class Database:
             "tool_cache": {
                 "owner_key": "VARCHAR(64)",
             },
-            "rag_documents": {
-                "logical_id": "VARCHAR(128)",
-                "document_version": "INTEGER NOT NULL DEFAULT 1",
-                "language": "VARCHAR(24) NOT NULL DEFAULT 'zh-CN'",
-                "source_class": "VARCHAR(32) NOT NULL DEFAULT 'seed_demo'",
-                "license": "VARCHAR(160) NOT NULL DEFAULT 'LicenseRef-Demo-Fixture'",
-                "publisher": "VARCHAR(200) NOT NULL DEFAULT 'Travel Assistant Demo'",
-                "authority": "VARCHAR(24) NOT NULL DEFAULT 'seed'",
-                "retrieved_at": "TIMESTAMP",
-                "valid_from": "TIMESTAMP",
-                "valid_until": "TIMESTAMP",
-                "city_codes_json": "JSON NOT NULL DEFAULT '[]'",
-                "region_codes_json": "JSON NOT NULL DEFAULT '[]'",
-                "categories_json": "JSON NOT NULL DEFAULT '[]'",
-                "entity_ids_json": "JSON NOT NULL DEFAULT '[]'",
-                "review_status": "VARCHAR(24) NOT NULL DEFAULT 'approved'",
-                "checksum": "VARCHAR(80) NOT NULL DEFAULT ''",
-                "manifest_version": "VARCHAR(80) NOT NULL DEFAULT 'seed-demo-1'",
-                "external_ids_json": "JSON NOT NULL DEFAULT '[]'",
-                "retired_at": "TIMESTAMP",
-            },
             "memories": {
                 "valid_from": "TIMESTAMP",
                 "valid_until": "TIMESTAMP",
@@ -326,6 +301,12 @@ class Database:
                     "WHERE policy_version = '2026-12-25.v1'"
                 )
             )
+            # Remove tables and cache entries left by v1.0 databases. Current
+            # models no longer create them, so this only affects upgraded installs.
+            connection.execute(text("DELETE FROM tool_cache WHERE provider LIKE 'rag:%'"))
+            connection.execute(text("DROP TABLE IF EXISTS rag_chunks"))
+            connection.execute(text("DROP TABLE IF EXISTS rag_ingestions"))
+            connection.execute(text("DROP TABLE IF EXISTS rag_documents"))
             if connection.dialect.name == "postgresql":
                 for table in ("trip_brief_versions", "tasks", "idempotency_keys"):
                     connection.execute(
@@ -336,30 +317,6 @@ class Database:
                 )
                 connection.execute(
                     text("ALTER TABLE evidence_items ALTER COLUMN title TYPE VARCHAR(300)")
-                )
-                connection.execute(
-                    text(
-                        "ALTER TABLE rag_chunks "
-                        "DROP CONSTRAINT IF EXISTS rag_chunks_document_id_fkey"
-                    )
-                )
-                connection.execute(
-                    text(
-                        "ALTER TABLE rag_documents "
-                        "ALTER COLUMN document_id TYPE VARCHAR(160), "
-                        "ALTER COLUMN title TYPE VARCHAR(300)"
-                    )
-                )
-                connection.execute(
-                    text("ALTER TABLE rag_chunks ALTER COLUMN document_id TYPE VARCHAR(160)")
-                )
-                connection.execute(
-                    text(
-                        "ALTER TABLE rag_chunks "
-                        "ADD CONSTRAINT rag_chunks_document_id_fkey "
-                        "FOREIGN KEY (document_id) REFERENCES rag_documents(document_id) "
-                        "ON DELETE CASCADE"
-                    )
                 )
         self._backfill_memory_validity()
 

@@ -74,10 +74,6 @@ class Settings(BaseSettings):
     tool_cache_ttl_seconds: int = 900
     tool_cache_max_entries: int = 1000
     max_memory_rows: int = 5000
-    max_rag_documents: int = 2000
-    max_rag_chunks: int = 20000
-    max_rag_chunk_chars: int = 1000
-    rag_chunk_overlap_chars: int = 120
     proposal_ttl_seconds: int = 3600
 
     # Database-backed distributed rate limits (fixed windows).
@@ -88,9 +84,6 @@ class Settings(BaseSettings):
     task_write_rate_limit_per_hour: int = 100
     proposal_write_rate_limit_per_minute: int = 20
     memory_write_rate_limit_per_minute: int = 60
-    rag_search_rate_limit_per_minute: int = 60
-    rag_search_ip_rate_limit_per_minute: int = 120
-    rag_admin_rate_limit_per_minute: int = 20
     sse_reconnect_rate_limit_per_minute: int = 30
 
     llm_provider: str = "deterministic_local"
@@ -116,14 +109,6 @@ class Settings(BaseSettings):
     weather_provider: str = "local_demo"
     open_meteo_base_url: str = "https://api.open-meteo.com/v1"
 
-    rag_provider: str = "local"
-    ragflow_base_url: str | None = None
-    ragflow_api_key: SecretStr | None = None
-    ragflow_dataset_id: str | None = None
-    ragflow_assistant_id: str | None = None
-    ragflow_timeout_seconds: float = 12.0
-    rag_admin_token: SecretStr | None = None
-
     cors_origins: str = "*"
     data_dir: Path = Path("./data")
 
@@ -143,8 +128,6 @@ class Settings(BaseSettings):
     @field_validator(
         "llm_api_key",
         "amap_api_key",
-        "ragflow_api_key",
-        "rag_admin_token",
         "db_password",
         mode="before",
     )
@@ -158,7 +141,6 @@ class Settings(BaseSettings):
         "llm_provider",
         "map_provider",
         "weather_provider",
-        "rag_provider",
         mode="before",
     )
     @classmethod
@@ -167,9 +149,6 @@ class Settings(BaseSettings):
             return value
         normalized = value.strip().lower()
         return {
-            "local": "local",
-            "local_bm25": "local",
-            "sqlite_fts": "local",
             "deterministic": "deterministic_local",
         }.get(normalized, normalized)
 
@@ -185,7 +164,6 @@ class Settings(BaseSettings):
         "public_base_url",
         "llm_base_url",
         "open_meteo_base_url",
-        "ragflow_base_url",
         mode="before",
     )
     @classmethod
@@ -231,12 +209,6 @@ class Settings(BaseSettings):
             raise ValueError("TOOL_CONCURRENCY must be between 1 and 8.")
         if self.max_request_bytes <= 0:
             raise ValueError("MAX_REQUEST_BYTES must be positive.")
-        if (
-            self.max_rag_chunk_chars < 32
-            or self.rag_chunk_overlap_chars < 0
-            or self.rag_chunk_overlap_chars >= self.max_rag_chunk_chars
-        ):
-            raise ValueError("RAG chunk limits require max chars >= 32 and 0 <= overlap < max.")
         for name in (
             "api_ip_rate_limit_per_minute",
             "auth_rate_limit_per_minute",
@@ -245,9 +217,6 @@ class Settings(BaseSettings):
             "task_write_rate_limit_per_hour",
             "proposal_write_rate_limit_per_minute",
             "memory_write_rate_limit_per_minute",
-            "rag_search_rate_limit_per_minute",
-            "rag_search_ip_rate_limit_per_minute",
-            "rag_admin_rate_limit_per_minute",
             "sse_reconnect_rate_limit_per_minute",
         ):
             if int(getattr(self, name)) < 0:
@@ -304,13 +273,6 @@ class Settings(BaseSettings):
             if not demo and self.weather_provider == "open_meteo" and bool(self.open_meteo_base_url)
             else "local_demo"
         )
-        rag_configured = (
-            not demo
-            and self.rag_provider == "ragflow"
-            and bool(self.ragflow_base_url)
-            and self.ragflow_api_key is not None
-            and (bool(self.ragflow_dataset_id) or bool(self.ragflow_assistant_id))
-        )
         return {
             "mode": self.app_mode,
             "llm": {
@@ -329,18 +291,7 @@ class Settings(BaseSettings):
                 "active_provider": weather_active,
                 "status": "configured" if weather_active == "open_meteo" else "demo",
             },
-            "rag": {
-                "configured_provider": self.rag_provider,
-                "active_provider": "ragflow"
-                if rag_configured
-                else ("local_seed" if demo else "local"),
-                "status": "configured" if rag_configured else ("seed_demo" if demo else "local"),
-            },
         }
-
-    @property
-    def rag_active(self) -> bool:
-        return self.provider_summary()["rag"]["active_provider"] == "ragflow"
 
     def live_missing_capabilities(self) -> dict[str, str]:
         if self.app_mode != "live":
@@ -353,11 +304,6 @@ class Settings(BaseSettings):
             missing["maps"] = "MAP_PROVIDER=amap requires AMAP_API_KEY."
         if summary["weather"]["active_provider"] != "open_meteo":
             missing["weather"] = "WEATHER_PROVIDER=open_meteo requires base URL."
-        if self.rag_provider == "ragflow" and not summary["rag"]["status"] == "configured":
-            missing["rag"] = (
-                "RAG_PROVIDER=ragflow requires base URL, API key and "
-                "RAGFLOW_DATASET_ID or RAGFLOW_ASSISTANT_ID."
-            )
         return missing
 
 

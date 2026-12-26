@@ -299,39 +299,6 @@ data class MemoryDraft(
 )
 
 @Serializable
-data class RagHit(
-    val chunkId: String,
-    val documentId: String,
-    val title: String,
-    val snippet: String,
-    val source: String,
-    val score: Double,
-    val provider: String,
-    val isDemoSeed: Boolean,
-    val tags: List<String> = emptyList(),
-)
-
-@Serializable
-data class RagStatus(
-    val activeProvider: String = "local_seed",
-    val configuredProvider: String = "local_seed",
-    val configured: Boolean = true,
-    val localDocuments: Int = 5,
-    val localChunks: Int = 12,
-    val warnings: List<String> = emptyList(),
-    val degraded: Boolean = false,
-)
-
-@Serializable
-data class RagSearchState(
-    val query: String = "",
-    val loading: Boolean = false,
-    val searched: Boolean = false,
-    val hits: List<RagHit> = emptyList(),
-    val warnings: List<String> = emptyList(),
-)
-
-@Serializable
 data class MemorySearchState(
     val query: String = "",
     val loading: Boolean = false,
@@ -375,8 +342,6 @@ data class AppState(
     val activeTask: TaskSnapshot? = null,
     val memories: List<MemoryItem> = emptyList(),
     val memoryConsent: MemoryConsent = MemoryConsent(),
-    val ragStatus: RagStatus = RagStatus(),
-    val ragSearch: RagSearchState = RagSearchState(),
     val memorySearch: MemorySearchState = MemorySearchState(),
     val showConsentPrompt: Boolean = false,
     val pendingClarifications: List<PendingClarification> = emptyList(),

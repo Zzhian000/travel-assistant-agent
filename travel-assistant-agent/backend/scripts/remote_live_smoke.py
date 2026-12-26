@@ -98,9 +98,7 @@ def run_remote_live_smoke(
                     and ready.get("status") == "ready"
                     and ready.get("degraded") is False
                     and capabilities.get("db_dialect") == "postgresql"
-                    and capabilities.get("rag_ready") is True
                     and capabilities.get("worker_observed") is True
-                    and int(capabilities.get("local_documents") or 0) == 1304
                 ),
                 "health_http": health_response.status_code,
                 "ready_http": ready_response.status_code,
@@ -108,8 +106,6 @@ def run_remote_live_smoke(
                 "degraded": ready.get("degraded"),
                 "database_dialect": capabilities.get("db_dialect"),
                 "worker_observed": capabilities.get("worker_observed"),
-                "local_documents": capabilities.get("local_documents"),
-                "local_chunks": capabilities.get("local_chunks"),
             }
         )
         if not checks[-1]["passed"]:
@@ -205,34 +201,6 @@ def run_remote_live_smoke(
                     for item in (trip.get("plan", {}).get("warnings") or [])
                     if isinstance(item, dict)
                 ],
-            }
-        )
-
-        rag_response = client.post(
-            f"{base_url}/rag/search",
-            headers=_headers(token),
-            json={
-                "query": "南京 国家一级博物馆",
-                "filters": {
-                    "city_codes": ["320100"],
-                    "categories": ["national_first_class_museum"],
-                },
-                "top_k": 3,
-            },
-        )
-        rag = rag_response.json() if rag_response.status_code == 200 else {}
-        checks.append(
-            {
-                "step": "local_bm25_search",
-                "passed": bool(
-                    rag.get("provider") == "local_bm25"
-                    and rag.get("retrieval_mode") == "local"
-                    and len(rag.get("results") or []) == 3
-                ),
-                "http_status": rag_response.status_code,
-                "provider": rag.get("provider"),
-                "result_count": len(rag.get("results") or []),
-                "latency_ms": rag.get("latency_ms"),
             }
         )
 

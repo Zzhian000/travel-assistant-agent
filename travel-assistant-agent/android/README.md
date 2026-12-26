@@ -4,7 +4,7 @@ Android 应用“行野”使用 Jetpack Compose 和 Material 3 实现，支持�
 
 ## 用户安装
 
-从 [GitHub Release](https://github.com/Zzhian000/travel-assistant-agent/releases/tag/v1.0.0) 下载 APK 后在手机上安装即可，不需要电脑、ADB 或 PowerShell。
+从 [GitHub Release](https://github.com/Zzhian000/travel-assistant-agent/releases/tag/v1.1.0) 下载 APK 后在手机上安装即可，不需要电脑、ADB 或 PowerShell。
 
 - 最低 Android 8.0（API 26）。
 - 首次启动默认进入本地演示模式。
@@ -53,5 +53,5 @@ Debug 构建默认连接模拟器宿主 `http://10.0.2.2:8000/api/v1`。Release 
   -ApiBaseUrl "https://<your-server>/api/v1"
 ```
 
-APK 不保存 LLM、高德、数据库、RAG 管理或签名密钥。详细边界见
+APK 不保存 LLM、高德、数据库或签名密钥。详细边界见
 [隐私说明](../docs/PRIVACY.md)。

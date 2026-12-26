@@ -18,8 +18,6 @@ from app.orm import (
     DeletionAudit,
     IdempotencyKey,
     MemoryVector,
-    RagChunk,
-    RagDocument,
     TaskEvent,
     TaskRow,
     ToolCache,
@@ -451,7 +449,7 @@ def test_memory_consent_scope_validity_recall_and_planner_application(app, clien
     assert after_revoke_search["items"] == []
 
 
-def test_memory_clear_purges_private_rag_vectors_cache_and_keeps_audit(app, client):
+def test_memory_clear_purges_vectors_cache_and_keeps_audit(app, client):
     auth = authenticate(client)
     assert _grant(client, auth).status_code == 200
     created = _memory(
@@ -498,42 +496,6 @@ def test_memory_clear_purges_private_rag_vectors_cache_and_keeps_audit(app, clie
                 hits=0,
             )
         )
-        session.add(
-            RagDocument(
-                document_id=f"private-{uuid.uuid4().hex[:12]}",
-                logical_id="private",
-                document_version=1,
-                owner_key=scope,
-                device_id=scope,
-                session_id=auth["session"]["session_id"],
-                title="private",
-                content="private content",
-                source="https://example.invalid/private",
-                tags_json=[],
-                version="1",
-                content_hash=uuid.uuid4().hex,
-                is_demo_seed=False,
-                provider="local_bm25",
-                created_at=utcnow(),
-                updated_at=utcnow(),
-            )
-        )
-        session.commit()
-        private_doc = session.scalar(
-            select(RagDocument.document_id).where(RagDocument.device_id == scope)
-        )
-        assert private_doc
-        session.add(
-            RagChunk(
-                chunk_id=f"chk-{uuid.uuid4().hex[:12]}",
-                document_id=private_doc,
-                chunk_index=0,
-                content="private chunk",
-                terms_json=["private"],
-                length=1,
-                created_at=utcnow(),
-            )
-        )
         session.commit()
 
     cleared = client.delete(
@@ -556,12 +518,6 @@ def test_memory_clear_purges_private_rag_vectors_cache_and_keeps_audit(app, clie
                 select(func.count())
                 .select_from(MemoryRelation)
                 .where(MemoryRelation.source_memory_id == memory_id)
-            )
-            == 0
-        )
-        assert (
-            session.scalar(
-                select(func.count()).select_from(RagDocument).where(RagDocument.device_id == scope)
             )
             == 0
         )

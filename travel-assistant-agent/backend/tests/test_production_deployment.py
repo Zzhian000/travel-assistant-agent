@@ -69,7 +69,6 @@ def test_production_compose_is_postgres_split_worker_and_exposes_only_tls_proxy(
     worker_environment = services["worker"]["environment"]
     assert api_environment["APP_MODE"] == "live"
     assert api_environment["ENVIRONMENT"] == "production"
-    assert api_environment["RAG_PROVIDER"] == "local"
     assert api_environment["INLINE_WORKER"] == "false"
     assert api_environment["DATABASE_URL"] == ""
     assert api_environment["DB_HOST"] == "travel-agent-postgres"
@@ -163,14 +162,10 @@ def test_production_env_example_has_no_real_secrets():
         "POSTGRES_PASSWORD",
         "LLM_API_KEY",
         "AMAP_API_KEY",
-        "RAG_ADMIN_TOKEN",
     ):
         assert assignments[key] == ""
-    assert assignments["RAG_PROVIDER"] == "local"
     assert assignments["PROXY_MODE"] == "nginx"
     assert assignments["TRAVEL_COMPOSE_FILE"] == "docker-compose.prod.yml"
-    assert "RAGFLOW_API_KEY" in assignments
-    assert assignments["RAGFLOW_API_KEY"] == ""
 
 
 @pytest.mark.skipif(_bash() is None, reason="a working bash shell is unavailable")
@@ -205,7 +200,6 @@ def test_shell_scripts_parse_and_dry_runs_are_non_mutating(tmp_path):
                 "TLS_WARNING_DAYS=14",
                 "BACKUP_MAX_AGE_HOURS=36",
                 "DISK_USAGE_WARNING_PERCENT=85",
-                "MIN_LOCAL_RAG_DOCUMENTS=1304",
                 "PROXY_MODE=nginx",
                 "TRAVEL_COMPOSE_FILE=docker-compose.prod.yml",
             ]
@@ -265,7 +259,6 @@ def test_shell_scripts_parse_and_dry_runs_are_non_mutating(tmp_path):
                 "TLS_WARNING_DAYS=14",
                 "BACKUP_MAX_AGE_HOURS=36",
                 "DISK_USAGE_WARNING_PERCENT=85",
-                "MIN_LOCAL_RAG_DOCUMENTS=1304",
             ]
         )
         + "\n",
@@ -327,6 +320,5 @@ def test_deployment_runbook_contains_backup_restore_and_no_volume_deletion():
     assert "backup_postgres.sh" in runbook
     assert "restore_postgres.sh" in runbook
     assert "不得执行 `docker compose down -v`" in runbook
-    assert "local_documents=1304" in runbook
     assert "GitHub" in runbook
     assert ".env.production" in runbook

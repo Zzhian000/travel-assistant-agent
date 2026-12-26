@@ -1,12 +1,10 @@
 from __future__ import annotations
 
-import hashlib
 import json
-from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from conftest import admin_headers, auth_headers, drain_worker, full_brief
+from conftest import auth_headers, drain_worker, full_brief
 from jsonschema import Draft202012Validator, RefResolver
 
 
@@ -191,51 +189,6 @@ def test_all_primary_responses_validate_against_frozen_json_schema(app, client):
         "post",
         restore,
     )
-
-    content = "gamma schema validation non-realtime seed."
-    checksum = hashlib.sha256(content.encode("utf-8")).hexdigest()
-    ingest = client.post(
-        "/api/v1/rag/ingest",
-        headers=admin_headers(**{"Idempotency-Key": "schema-rag-ingest01"}),
-        json={
-            "manifest_version": "schema-manifest-1",
-            "documents": [
-                {
-                    "document_id": "schema-demo-doc",
-                    "title": "Schema Demo",
-                    "language": "en",
-                    "source_class": "seed_demo",
-                    "source_uri": "https://example.invalid/schema-demo",
-                    "license": "LicenseRef-Schema-Test",
-                    "publisher": "Test",
-                    "authority": "seed",
-                    "retrieved_at": datetime.now(UTC).isoformat(),
-                    "valid_from": None,
-                    "valid_until": (datetime.now(UTC) + timedelta(days=30)).isoformat(),
-                    "city_codes": ["CN-330100"],
-                    "region_codes": [],
-                    "categories": ["test"],
-                    "entity_ids": ["schema_demo"],
-                    "review_status": "approved",
-                    "reviewer": "pytest",
-                    "checksum": f"sha256:{checksum}",
-                    "content_text": content,
-                }
-            ],
-        },
-    )
-    _assert_contract(spec, "/api/v1/rag/ingest", "post", ingest)
-    ingestion = client.get(
-        f"/api/v1/rag/ingestions/{ingest.json()['ingestion_id']}",
-        headers=admin_headers(),
-    )
-    _assert_contract(spec, "/api/v1/rag/ingestions/{ingestion_id}", "get", ingestion)
-    rag_search = client.post(
-        "/api/v1/rag/search",
-        headers=auth_headers(auth),
-        json={"query": "gamma", "top_k": 5},
-    )
-    _assert_contract(spec, "/api/v1/rag/search", "post", rag_search)
 
     clear_plan = client.delete(
         f"/api/v1/sessions/{auth['session']['session_id']}",

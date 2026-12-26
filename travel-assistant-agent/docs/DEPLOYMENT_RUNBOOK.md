@@ -57,23 +57,20 @@ LLM_MODEL=<模型名>
 MAP_PROVIDER=amap
 AMAP_API_KEY=<高德 Web 服务 Key>
 WEATHER_PROVIDER=open_meteo
-RAG_PROVIDER=local
-RAG_ADMIN_TOKEN=<重新生成的管理 Token>
 ```
 
-`RAGFLOW_*` 保持空白。`docker-compose.prod.yml` 强制 `APP_MODE=live`、
+`docker-compose.prod.yml` 强制 `APP_MODE=live`、
 `INLINE_WORKER=false`、PostgreSQL、HTTPS 公共地址和受限 CORS。
 
 建议用以下命令在服务器本地生成生产秘密，不要写入聊天记录：
 
 ```bash
 openssl rand -base64 48 | tr -d '\n' > /etc/travel-agent/postgres-password
-openssl rand -hex 32 > /etc/travel-agent/rag-admin-token
 openssl rand -base64 48 | tr -d '\n' > /etc/travel-agent/backup.key
 chmod 600 /etc/travel-agent/*
 ```
 
-将前两个值分别填入 `.env.production` 的 `POSTGRES_PASSWORD` 和 `RAG_ADMIN_TOKEN`；
+将密码值填入 `.env.production` 的 `POSTGRES_PASSWORD`；
 `backup.key` 仅由备份/恢复脚本读取，必须与备份文件分开保存或另行加密托管。
 
 ## 3. 启动服务与反向代理
@@ -129,19 +126,12 @@ curl -fsS "https://${DOMAIN}/api/v1/health"
 curl -fsS "https://${DOMAIN}/api/v1/ready"
 ```
 
-上线验收时 `/ready` 必须是 `status=ready`、`degraded=false`、
-`capabilities.rag_ready=true`、`local_documents>=1304`。该检查只证明供应商配置与基础
+上线验收时 `/ready` 必须是 `status=ready`、`degraded=false`。该检查只证明供应商配置与基础
 服务就绪；真实地图、天气与 LLM 还需运行 `backend/scripts/remote_live_smoke.py`
 验收。LLM 不可达时任务会成功回退但必须显示 `degraded=true`，不能当作模型规划成功。
 
-## 4. 本地 BM25 数据导入与验收
+## 4. 真实 Provider 验收
 
-生产只使用已审批的 `knowledge/national/documents.approved.jsonl`。导入应通过受控 CLI 或
-管理员 API 完成，不得把 Admin Token 放进 Android 或前端。导入后至少验证：
-
-- `local_documents=1304`，chunk 数约 1,308，且没有 `seed_demo`；
-- 北京、南京、成都、杭州、滑雪、工业旅游查询均有正确来源；
-- 省份/城市/类别过滤、checksum、有效期和过期 fail-closed 生效；
 - LLM、高德、Open-Meteo 各进行小流量 Live 请求并记录脱敏延迟与错误码；
 - Android 真机完成匿名注册、首次规划、SSE、编辑确认 v2、记忆与清除。
 
@@ -159,7 +149,7 @@ systemctl --no-pager --full list-timers 'travel-agent-*'
 journalctl -u travel-agent-monitor -n 100 --no-pager
 ```
 
-监控每 5 分钟检查公开 `/health`/`/ready`、本地 RAG 文档数、TLS 剩余天数、磁盘占用、
+监控每 5 分钟检查公开 `/health`/`/ready`、TLS 剩余天数、磁盘占用、
 最近加密备份年龄，以及 API/Worker/PostgreSQL/Nginx 运行状态。TLS 每日检查两次，数据库
 备份每天 02:30 执行并保留 14 天。
 
@@ -185,7 +175,7 @@ deploy/restore_postgres.sh \
   --target-db travel_assistant_restore_<timestamp>
 ```
 
-确认迁移版本、`trips/tasks/proposals/plan_versions/memories/rag_documents` 行数和校验和正确后，
+确认迁移版本与 `trips/tasks/proposals/plan_versions/memories` 行数和校验和正确后，
 可由运维人员决定切换 `POSTGRES_DB` 或保持演练库用于验证。未经验证不得删除原库。
 
 ## 7. 回滚
@@ -215,7 +205,7 @@ docker compose \
 
 3. 将代码与镜像恢复到上一已验证 Git tag/提交；
 4. 数据库迁移采用 expand/migrate/contract，不直接执行破坏性倒序迁移；
-5. 检查 `/health`、`/ready`、SSE、规划与本地 RAG；
+5. 检查 `/health`、`/ready`、SSE 与规划；
 6. 若新版本写入不兼容数据，停止写入并从最近已验证备份恢复到新数据库。
 
 ### 数据恢复

@@ -165,13 +165,11 @@ class AppViewModelPendingDeleteTest {
         viewModel.setMemoryConsent(false)
         viewModel.addMemory(com.tripassistant.app.domain.model.MemoryDraft(title = "blocked", content = "blocked"))
         viewModel.searchMemories("private")
-        viewModel.searchRag("西湖")
         viewModel.submitEditInstruction("改下午")
         viewModel.restoreVersion(1)
         assertEquals(blocked.baseUrl, viewModel.state.value.baseUrl)
         assertEquals(blocked.brief, viewModel.state.value.brief)
         assertEquals(blocked.memories, viewModel.state.value.memories)
-        assertEquals(blocked.ragSearch, viewModel.state.value.ragSearch)
         assertEquals(blocked.activeTask, viewModel.state.value.activeTask)
         assertEquals(blocked.proposals, viewModel.state.value.proposals)
         assertEquals(AppMode.LIVE, viewModel.state.value.mode)
@@ -245,10 +243,8 @@ class AppViewModelPendingDeleteTest {
 
         viewModel.switchMode(AppMode.DEMO)
         assertFalse(viewModel.updateBaseUrl("https://example.invalid"))
-        viewModel.searchRag("不应发送")
         assertEquals(SessionDeletionState.PENDING_DELETE, viewModel.state.value.sessionDeletionState)
         assertEquals(1, service.calls.size)
-        assertEquals(afterColdRestart.ragSearch, viewModel.state.value.ragSearch)
 
         monitor.emitAvailable()
         awaitUntil {

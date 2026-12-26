@@ -11,7 +11,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 WORKDIR /app
 
 COPY backend/requirements.lock /app/requirements.lock
-RUN pip install --no-cache-dir -r /app/requirements.lock
+ARG PIP_INDEX_URL=https://pypi.org/simple
+RUN pip install --no-cache-dir --index-url "${PIP_INDEX_URL}" -r /app/requirements.lock
 
 COPY backend/app /app/app
 COPY backend/openapi_v1.json /app/openapi_v1.json

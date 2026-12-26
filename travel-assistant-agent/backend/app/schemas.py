@@ -362,64 +362,6 @@ class MemoryClearResponse(ApiModel):
     scope: dict[str, Any]
 
 
-class RagIngestRequest(ApiModel):
-    document_id: str | None = Field(default=None, max_length=64)
-    title: str = Field(min_length=1, max_length=240)
-    content: str = Field(min_length=1, max_length=500_000)
-    source: str = Field(min_length=1, max_length=512)
-    tags: list[str] = Field(default_factory=list, max_length=32)
-    version: str = Field(default="1", min_length=1, max_length=64)
-    is_demo_seed: bool = False
-
-
-class RagIngestResponse(ApiModel):
-    document_id: str
-    chunk_ids: list[str]
-    chunk_count: int
-    deduplicated: bool
-    provider: str
-    external_provider: str | None = None
-    warnings: list[str] = Field(default_factory=list)
-
-
-class RagSearchRequest(ApiModel):
-    query: str = Field(min_length=1, max_length=2000)
-    top_k: int = Field(default=5, ge=1, le=50)
-    filter: dict[str, Any] = Field(default_factory=dict)
-
-
-class RagChunkHit(ApiModel):
-    document_id: str
-    chunk_id: str
-    title: str
-    snippet: str
-    source: str
-    tags: list[str]
-    version: str
-    score: float
-    provider: str
-    status: str
-    is_demo_seed: bool
-
-
-class RagSearchResponse(ApiModel):
-    query: str
-    provider: str
-    items: list[RagChunkHit]
-    degraded: bool = False
-    warnings: list[str] = Field(default_factory=list)
-
-
-class RagStatusResponse(ApiModel):
-    configured_provider: str
-    active_provider: str
-    configured: bool
-    local_documents: int
-    local_chunks: int
-    filters: list[str]
-    warnings: list[str] = Field(default_factory=list)
-
-
 class SessionClearResponse(ApiModel):
     session_id: str
     cleared: bool

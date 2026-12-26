@@ -45,7 +45,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         version=settings.app_version,
         description=(
             "Android-first anonymous travel planning backend with persistent tasks, SSE, "
-            "versioned edit proposals, device memories, and pluggable local/RAGFlow retrieval."
+            "versioned edit proposals, evidence tracking, and device memories."
         ),
         openapi_url="/openapi.json",
         docs_url="/docs",

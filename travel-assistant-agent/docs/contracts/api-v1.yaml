@@ -2,13 +2,12 @@ openapi: 3.1.0
 info:
   title: Travel Assistant Agent API
   version: 1.0.0
-  summary: Android 匿名旅行规划、版本化编辑、长期记忆与受控 RAG 的 v1 契约。
+  summary: Android 匿名旅行规划、版本化编辑与长期记忆的 v1 契约。
   description: |
     本文件是 Android 与 FastAPI 并行开发的机器可读事实源。
 
     - 普通匿名用户接口使用 `Authorization: Bearer <anonymous_access_token>`。
     - 只有 `/auth/anonymous` 不使用用户 Bearer；设备续期可在 `X-Device-Credential` 传服务端签发的设备凭据。
-    - `/rag/ingest`、ingestion 查询和下线接口使用独立的 `AdminBearer`，不得放进 Android。
     - 状态变更写接口按各端点要求传 `Idempotency-Key`；同键同请求重放原响应，同键异请求返回 409。
     - 计划确认与恢复使用 `If-Match: "plan-<version>"`；版本不匹配返回 412，其他状态冲突返回 409。
     - SSE 的 `id` 是任务内持久 `seq`，SSE 仅作通知；客户端最终以任务、提案和旅行快照对账。
@@ -28,8 +27,6 @@ tags:
     description: 已确认版本、编辑提案、确认/拒绝/恢复
   - name: Memories
     description: 匿名设备长期记忆与用户控制
-  - name: RAG
-    description: 受控知识检索与管理员入库
   - name: Operations
     description: 无秘密运维探针
 paths:
@@ -406,7 +403,7 @@ paths:
         events、proposals、versions、evidence、memories、任务 graph_state（兼容类别名 checkpoints，
         不代表 LangGraph 官方 Checkpointer）、缓存与幂等正文不可访问，
         随后物理删除。响应只在逻辑撤销与删除栅栏事务提交后返回；栅栏会切换/递增 scope 删除 epoch
-        并置 scope 不可写。已越过鉴权的在途请求、Worker、research/RAG 分支、缓存或幂等写入若携带
+        并置 scope 不可写。已越过鉴权的在途请求、Worker、research 分支、缓存或幂等写入若携带
         旧 epoch，在回执后必须回滚/丢弃，不能再提交任何旧 scope 数据。
         `status=pending_cleanup` 只表示后台物理清理队列尚未完成，不表示逻辑栅栏未生效。
         删除授权与普通认证一致：过期、已吊销或已清除的 Bearer 不得重新执行清除。
@@ -461,232 +458,6 @@ paths:
           $ref: '#/components/responses/RateLimited'
         '503':
           $ref: '#/components/responses/ServiceUnavailable'
-  /api/v1/rag/search:
-    post:
-      tags: [RAG]
-      operationId: searchControlledKnowledge
-      summary: 检索受控知识库
-      description: |
-        这是内部 service/RAG adapter 边界的 HTTP 暴露，用户 Bearer 可调用受限检索，但不能入库或修改知识。
-        结果必须带引用、版本、来源类和有效期。实时天气/票价/开放状态不由静态 RAG 返回为事实；
-        该接口只返回知识片段及缺口，LangGraph 由独立实时 tool port 处理时间敏感事实。
-        时效识别采用中英文同义词与 fail-closed，覆盖“会下雪吗 / 需要买票吗 / is the museum open”
-        及 weather/snow/ticket/price/open/closed/inventory 等表达；命中或无法确定时返回
-        `time_sensitive_fact_status=unavailable` 与 `degraded=true`，不得标成 `not_time_sensitive`。
-        RAGFlow 不可用且允许 fallback 时可返回 `degraded=true` 的本地结果；无覆盖不补造。
-        若显式选择 ragflow 但配置不完整，回退本地时必须同样返回 `degraded=true` 与
-        `fallback_from=ragflow`；未启用的 provider 不得伪装为正常本地模式。
-      security:
-        - bearerAuth: []
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/RagSearchRequest'
-            example:
-              query: 上海博物馆一般参观规则和闭馆提示
-              filters:
-                city_codes: [CN-310100]
-                categories: [museum, policy]
-                language: zh-CN
-              top_k: 5
-              allow_fallback: true
-              rerank: false
-      responses:
-        '200':
-          description: 受控知识片段与覆盖说明。
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/RagSearchResponse'
-              example:
-                retrieval_id: ret_01JFP6D43K2M7V9P1Q5R8S0T3U
-                retrieval_mode: local_seed
-                provider: local_bm25
-                degraded: true
-                fallback_from: null
-                index_version: seed-2026-12-01
-                results:
-                  - chunk_id: chk_seed_shmuseum_01
-                    document_id: doc_seed_shmuseum
-                    document_version: 1
-                    title: 上海博物馆参观提示（演示种子）
-                    text: 这是受控演示摘要；预约与临时闭馆必须以场馆实时公告为准。
-                    snippet: 预约与临时闭馆必须以场馆实时公告为准。
-                    score: 0.91
-                    source_class: seed_demo
-                    authority: seed
-                    source_uri: null
-                    license: project-seed-v1
-                    retrieved_at: '2026-12-25T04:30:00Z'
-                    valid_until: '2027-03-31T23:59:59Z'
-                    freshness: static_reference
-                coverage_note: 演示种子仅用于静态背景，不包含实时开放状态。
-                time_sensitive_fact_status: unavailable
-                latency_ms: 12
-        '400':
-          $ref: '#/components/responses/BadRequest'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '429':
-          $ref: '#/components/responses/RateLimited'
-        '503':
-          $ref: '#/components/responses/ServiceUnavailable'
-  /api/v1/rag/ingest:
-    post:
-      tags: [RAG]
-      operationId: ingestControlledKnowledge
-      summary: 管理员提交受控知识文档
-      description: |
-        只允许部署侧管理员 token；Android 不得持有或调用。服务端校验许可、来源、审核字段，
-        创建不可变文档版本并异步解析/分块/建索引。相同 document_id+checksum 幂等，
-        同 document_id 的新版本经影子索引与抽样检查后发布，旧检索缓存按 index_version 失效。
-      security:
-        - adminBearer: []
-      parameters:
-        - $ref: '#/components/parameters/IdempotencyKey'
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/RagIngestRequest'
-            example:
-              manifest_version: sh-knowledge-2026-12
-              documents:
-                - document_id: doc_shmuseum
-                  title: 上海博物馆参观规则
-                  language: zh-CN
-                  source_class: official
-                  source_uri: https://example.invalid/official/sh-museum
-                  license: official-public-notice
-                  publisher: 上海博物馆
-                  authority: official
-                  retrieved_at: '2026-12-25T03:00:00Z'
-                  valid_until: '2027-03-31T23:59:59Z'
-                  city_codes: [CN-310100]
-                  categories: [museum, policy]
-                  entity_ids: [poi_sh_museum]
-                  review_status: approved
-                  checksum: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
-                  content_text: 参观前请查看场馆官方预约和开放公告。本文为审核后的规则摘要。
-      responses:
-        '202':
-          description: 入库任务已接受，尚未对外可检索；需后续状态完成发布。
-          headers:
-            Location:
-              description: 入库任务状态 URI。
-              schema:
-                type: string
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/RagIngestionAccepted'
-        '400':
-          $ref: '#/components/responses/BadRequest'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
-        '409':
-          $ref: '#/components/responses/Conflict'
-        '413':
-          description: 文档文本或总请求体超过部署上限。
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorEnvelope'
-        '422':
-          $ref: '#/components/responses/UnprocessableEntity'
-        '429':
-          $ref: '#/components/responses/RateLimited'
-        '503':
-          $ref: '#/components/responses/ServiceUnavailable'
-  /api/v1/rag/ingestions/{ingestion_id}:
-    get:
-      tags: [RAG]
-      operationId: getKnowledgeIngestion
-      summary: 管理员查询入库/发布状态
-      security:
-        - adminBearer: []
-      parameters:
-        - name: ingestion_id
-          in: path
-          required: true
-          schema:
-            type: string
-            pattern: '^ing_[A-Za-z0-9_-]+$'
-      responses:
-        '200':
-          description: 入库状态与已发布版本摘要。
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/RagIngestionStatus'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
-        '404':
-          $ref: '#/components/responses/NotFound'
-        '429':
-          $ref: '#/components/responses/RateLimited'
-        '503':
-          $ref: '#/components/responses/ServiceUnavailable'
-  /api/v1/rag/documents/{document_id}/versions/{document_version}/retire:
-    post:
-      tags: [RAG]
-      operationId: retireKnowledgeDocumentVersion
-      summary: 管理员下线一个受控文档版本
-      description: 逻辑下线后新检索立即不能命中；缓存按 index_version 失效；历史证据快照保留生成时引用并标来源已下线。
-      security:
-        - adminBearer: []
-      parameters:
-        - name: document_id
-          in: path
-          required: true
-          schema:
-            type: string
-            minLength: 1
-            maxLength: 128
-        - name: document_version
-          in: path
-          required: true
-          schema:
-            type: integer
-            minimum: 1
-        - $ref: '#/components/parameters/IdempotencyKey'
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/RagRetireRequest'
-            example:
-              reason: 官方政策更新
-              effective_at: '2026-12-25T05:00:00Z'
-      responses:
-        '200':
-          description: 下线生效并已推进索引版本。
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/RagRetireReceipt'
-        '400':
-          $ref: '#/components/responses/BadRequest'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
-        '404':
-          $ref: '#/components/responses/NotFound'
-        '409':
-          $ref: '#/components/responses/Conflict'
-        '429':
-          $ref: '#/components/responses/RateLimited'
-        '503':
-          $ref: '#/components/responses/ServiceUnavailable'
   /api/v1/health:
     get:
       tags: [Operations]
@@ -712,7 +483,7 @@ paths:
       operationId: getReadiness
       summary: 就绪探针
       description: |
-        检查权威数据库、迁移、Worker 可见性、本地知识基线和当前 `APP_MODE` 必需能力。
+        检查权威数据库、迁移、Worker 可见性和当前 `APP_MODE` 必需能力。
         `demo` 无外部 Key 且本地依赖正常时返回 200，并标 `mode=demo`、`degraded=true`。
         `live` 缺必需 provider 返回 503；可选 provider 不可用可保持 200 并列 capability。
         只返回状态/错误码/延迟，不返回密钥、内部 URL 或原始错误。
@@ -740,9 +511,6 @@ paths:
                     status: ok
                   memory:
                     status: ok
-                  rag_local:
-                    status: ok
-                    latency_ms: 5
                   llm:
                     status: mock
                     required: false
@@ -755,7 +523,6 @@ paths:
                 capabilities:
                   real_time_facts: false
                   memory: true
-                  rag_provider: local_seed
         '503':
           description: 当前模式必需依赖未就绪；按统一错误信封返回，脱敏检查结果放在 `error.details`。
           headers:
@@ -791,14 +558,6 @@ paths:
                         status: ok
                         code: INLINE_WORKER_READY
                         required: true
-                      rag_local:
-                        status: degraded
-                        code: LOCAL_BM25
-                        required: true
-                      rag:
-                        status: degraded
-                        code: LOCAL_BM25
-                        required: true
                       llm:
                         status: error
                         code: PROVIDER_UNAVAILABLE
@@ -814,7 +573,6 @@ paths:
                     capabilities:
                       real_time_facts: true
                       memory: true
-                      rag_provider: local
                       missing_providers: [llm, maps, weather]
                     retry_after_seconds: 30
                   field_errors: []
@@ -1560,7 +1318,7 @@ paths:
       description: |
         不原地移动 current，也不删除历史。以目标版本的不可变快照创建新的 `current+1` 版本，
         记录 `restored_from=<version>`、原因、时间和幂等来源。恢复当前版本内容返回 409 `RESTORE_NOOP`。
-        `If-Match` 与请求体当前版本必须一致；不调用模型或 RAG。
+        `If-Match` 与请求体当前版本必须一致；不调用模型。
       security:
         - bearerAuth: []
       parameters:
@@ -1616,11 +1374,6 @@ components:
       scheme: bearer
       bearerFormat: opaque-anonymous-session-token
       description: 匿名会话 access token；服务端推导 session/device scope 并校验对象归属。
-    adminBearer:
-      type: http
-      scheme: bearer
-      bearerFormat: opaque-service-token
-      description: 仅 RAG 管理端使用的独立服务端管理员 token；不得嵌入 Android。
   parameters:
     IdempotencyKey:
       name: Idempotency-Key
@@ -2997,16 +2750,13 @@ components:
         - coverage_fields
         - mode
         - citation_label
-        - document_id
-        - document_version
-        - chunk_id
       properties:
         evidence_id:
           type: string
           pattern: '^ev_[A-Za-z0-9_-]+$'
         source_type:
           type: string
-          enum: [rag, route_tool, weather_tool, place_tool, search_tool, user_input, deterministic_rule]
+          enum: [route_tool, weather_tool, place_tool, search_tool, user_input, deterministic_rule]
         source_class:
           type: string
           enum: [official, curated_guide, live_provider, user_provided, seed_demo, estimated]
@@ -3046,12 +2796,6 @@ components:
           default: false
         citation_label:
           type: string
-        document_id:
-          type: [string, 'null']
-        document_version:
-          type: [integer, 'null']
-        chunk_id:
-          type: [string, 'null']
         content_sha256:
           type: [string, 'null']
           pattern: '^sha256:[a-f0-9]{64}$'
@@ -3690,379 +3434,6 @@ components:
           minItems: 1
           items:
             type: string
-    SourceClass:
-      type: string
-      enum: [official, curated_guide, seed_demo, user_provided_controlled]
-    AuthorityLevel:
-      type: string
-      enum: [official, curated, community, seed]
-    Freshness:
-      type: string
-      enum: [live, static_reference, expiring, expired, unknown]
-    RagSearchRequest:
-      type: object
-      additionalProperties: false
-      required: [query]
-      properties:
-        query:
-          type: string
-          minLength: 1
-          maxLength: 2000
-        filters:
-          $ref: '#/components/schemas/RagSearchFilters'
-        top_k:
-          type: integer
-          minimum: 1
-          maximum: 10
-          default: 5
-        candidate_k:
-          type: integer
-          minimum: 5
-          maximum: 40
-          default: 20
-          description: 仅服务端/评测调优；超过配置上限会被钳制并记录实际值。
-        allow_fallback:
-          type: boolean
-          default: true
-        rerank:
-          type: boolean
-          default: false
-        locale:
-          type: string
-          default: zh-CN
-    RagSearchFilters:
-      type: object
-      additionalProperties: false
-      properties:
-        city_codes:
-          type: array
-          maxItems: 10
-          items:
-            type: string
-        region_codes:
-          type: array
-          maxItems: 10
-          items:
-            type: string
-        categories:
-          type: array
-          maxItems: 20
-          items:
-            type: string
-        entity_ids:
-          type: array
-          maxItems: 20
-          items:
-            type: string
-        language:
-          type: [string, 'null']
-        as_of_date:
-          type: [string, 'null']
-          format: date
-        source_classes:
-          type: array
-          items:
-            $ref: '#/components/schemas/SourceClass'
-    RetrievedChunk:
-      type: object
-      additionalProperties: false
-      required:
-        - chunk_id
-        - document_id
-        - document_version
-        - title
-        - text
-        - snippet
-        - score
-        - source_class
-        - authority
-        - source_uri
-        - license
-        - retrieved_at
-        - valid_until
-        - freshness
-      properties:
-        chunk_id:
-          type: string
-        document_id:
-          type: string
-        document_version:
-          type: integer
-          minimum: 1
-        title:
-          type: string
-        text:
-          type: string
-        snippet:
-          type: string
-        score:
-          type: number
-        source_class:
-          $ref: '#/components/schemas/SourceClass'
-        authority:
-          $ref: '#/components/schemas/AuthorityLevel'
-        source_uri:
-          type: [string, 'null']
-        license:
-          type: string
-        retrieved_at:
-          type: string
-          format: date-time
-        valid_until:
-          type: [string, 'null']
-          format: date-time
-        freshness:
-          $ref: '#/components/schemas/Freshness'
-    RagSearchResponse:
-      type: object
-      additionalProperties: false
-      required:
-        - retrieval_id
-        - retrieval_mode
-        - provider
-        - degraded
-        - fallback_from
-        - index_version
-        - results
-        - coverage_note
-        - time_sensitive_fact_status
-        - latency_ms
-      properties:
-        retrieval_id:
-          type: string
-          pattern: '^ret_[A-Za-z0-9_-]+$'
-        retrieval_mode:
-          type: string
-          enum: [local, local_seed, ragflow]
-        provider:
-          type: string
-        degraded:
-          type: boolean
-        fallback_from:
-          type: [string, 'null']
-          enum: [ragflow, null]
-        index_version:
-          type: string
-        results:
-          type: array
-          maxItems: 10
-          items:
-            $ref: '#/components/schemas/RetrievedChunk'
-        coverage_note:
-          type: string
-        time_sensitive_fact_status:
-          type: string
-          enum: [not_time_sensitive, unavailable, served_by_live_tool]
-        latency_ms:
-          type: integer
-          minimum: 0
-    RagIngestDocument:
-      type: object
-      additionalProperties: false
-      required:
-        - document_id
-        - title
-        - language
-        - source_class
-        - source_uri
-        - license
-        - publisher
-        - authority
-        - retrieved_at
-        - valid_until
-        - city_codes
-        - categories
-        - review_status
-        - checksum
-        - content_text
-      properties:
-        document_id:
-          type: string
-          pattern: '^[A-Za-z0-9][A-Za-z0-9._-]{1,127}$'
-        title:
-          type: string
-          minLength: 1
-          maxLength: 300
-        language:
-          type: string
-          pattern: '^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})?$'
-        source_class:
-          $ref: '#/components/schemas/SourceClass'
-        source_uri:
-          type: string
-          format: uri
-        license:
-          type: string
-          minLength: 1
-          maxLength: 160
-        publisher:
-          type: string
-          minLength: 1
-          maxLength: 200
-        authority:
-          $ref: '#/components/schemas/AuthorityLevel'
-        retrieved_at:
-          type: string
-          format: date-time
-        valid_from:
-          type: [string, 'null']
-          format: date-time
-        valid_until:
-          type: string
-          format: date-time
-        city_codes:
-          type: array
-          items:
-            type: string
-        region_codes:
-          type: array
-          items:
-            type: string
-        categories:
-          type: array
-          minItems: 1
-          items:
-            type: string
-        entity_ids:
-          type: array
-          items:
-            type: string
-        review_status:
-          type: string
-          enum: [approved]
-          description: v1 ingest 只接受已审核文档；draft/retired 不允许直接发布。
-        reviewer:
-          type: [string, 'null']
-        checksum:
-          type: string
-          pattern: '^sha256:[a-f0-9]{64}$'
-        content_text:
-          type: string
-          minLength: 1
-          maxLength: 500000
-    RagIngestRequest:
-      type: object
-      additionalProperties: false
-      required: [manifest_version, documents]
-      properties:
-        manifest_version:
-          type: string
-          minLength: 1
-          maxLength: 80
-        documents:
-          type: array
-          minItems: 1
-          maxItems: 20
-          items:
-            $ref: '#/components/schemas/RagIngestDocument'
-    RagIngestionAccepted:
-      type: object
-      additionalProperties: false
-      required:
-        - ingestion_id
-        - status
-        - status_url
-        - document_versions
-        - accepted_at
-        - degraded
-      properties:
-        ingestion_id:
-          type: string
-          pattern: '^ing_[A-Za-z0-9_-]+$'
-        status:
-          type: string
-          enum: [queued, indexing]
-        status_url:
-          type: string
-        document_versions:
-          type: array
-          items:
-            type: object
-            additionalProperties: false
-            required: [document_id, document_version, checksum]
-            properties:
-              document_id:
-                type: string
-              document_version:
-                type: integer
-                minimum: 1
-              checksum:
-                type: string
-        accepted_at:
-          type: string
-          format: date-time
-        degraded:
-          type: boolean
-    RagIngestionStatus:
-      type: object
-      additionalProperties: false
-      required:
-        - ingestion_id
-        - status
-        - document_versions
-        - index_version
-        - accepted_at
-        - started_at
-        - finished_at
-        - error
-      properties:
-        ingestion_id:
-          type: string
-        status:
-          type: string
-          enum: [queued, indexing, validating, shadow_index, completed, failed]
-        document_versions:
-          type: array
-          items:
-            type: object
-            additionalProperties: true
-        index_version:
-          type: [string, 'null']
-        accepted_at:
-          type: string
-          format: date-time
-        started_at:
-          type: [string, 'null']
-          format: date-time
-        finished_at:
-          type: [string, 'null']
-          format: date-time
-        error:
-          oneOf:
-            - $ref: '#/components/schemas/ErrorDetail'
-            - type: 'null'
-    RagRetireRequest:
-      type: object
-      additionalProperties: false
-      required: [reason, effective_at]
-      properties:
-        reason:
-          type: string
-          minLength: 1
-          maxLength: 500
-        effective_at:
-          type: string
-          format: date-time
-    RagRetireReceipt:
-      type: object
-      additionalProperties: false
-      required: [document_id, document_version, status, effective_at, index_version, message]
-      properties:
-        document_id:
-          type: string
-        document_version:
-          type: integer
-          minimum: 1
-        status:
-          type: string
-          enum: [retiring, retired]
-        effective_at:
-          type: string
-          format: date-time
-        index_version:
-          type: string
-        message:
-          type: string
     HealthResponse:
       type: object
       additionalProperties: false

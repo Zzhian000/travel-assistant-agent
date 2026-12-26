@@ -20,7 +20,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccountBalanceWallet
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.History
@@ -54,7 +53,6 @@ import com.tripassistant.app.ui.components.SoftPill
 import com.tripassistant.app.ui.components.BannerTone
 import com.tripassistant.app.ui.theme.TravelColors
 import com.tripassistant.app.ui.formatLocalTime
-import com.tripassistant.app.ui.ContractLabels
 
 @Composable
 fun HomeScreen(
@@ -65,7 +63,6 @@ fun HomeScreen(
     onOpenEdit: () -> Unit,
     onOpenVersions: () -> Unit,
     onOpenMemories: () -> Unit,
-    onOpenRag: () -> Unit,
 ) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -88,7 +85,7 @@ fun HomeScreen(
             Spacer(Modifier.height(8.dp))
             Text(
                 text = if (state.mode == AppMode.DEMO) {
-                    "无需密钥，完整体验匿名记忆、受控 RAG、版本调整与离线阅读。"
+                    "无需密钥，完整体验匿名记忆、版本调整与离线阅读。"
                 } else {
                     "已连接到你的后端；断网时仍可阅读最后确认版本。"
                 },
@@ -136,7 +133,7 @@ fun HomeScreen(
                     )
                     QuickTool(
                         title = "预算与证据",
-                        subtitle = "7 类口径 · RAG",
+                        subtitle = "7 类口径 · 来源追溯",
                         icon = Icons.Rounded.AccountBalanceWallet,
                         modifier = Modifier.weight(1f),
                         onClick = onOpenBudget,
@@ -164,7 +161,7 @@ fun HomeScreen(
             item {
                 SectionHeading(
                     eyebrow = "Agent system",
-                    title = "记忆与知识，都由你掌控",
+                    title = "旅行记忆，由你掌控",
                     action = "管理",
                     onAction = onOpenMemories,
                 )
@@ -182,14 +179,6 @@ fun HomeScreen(
                         detail = if (state.memoryConsent.granted) "可按条编辑、删除、清空" else "拒绝授权也能完整规划",
                         modifier = Modifier.weight(1f),
                         onClick = onOpenMemories,
-                    )
-                    SystemCard(
-                        icon = Icons.Rounded.Bookmark,
-                        label = "受控 RAG",
-                        value = if (state.ragStatus.localChunks >= 0) "${state.ragStatus.localChunks} 个片段" else "受控索引",
-                        detail = if (state.mode == AppMode.DEMO) "本地种子 · 可追溯来源" else ContractLabels.provider(state.ragStatus.activeProvider),
-                        modifier = Modifier.weight(1f),
-                        onClick = onOpenRag,
                     )
                 }
             }

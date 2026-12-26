@@ -1,11 +1,11 @@
 # Backend
 
-基于 FastAPI 与 LangGraph 的旅行规划后端，负责匿名认证、任务调度、行程规划、SSE、版本化编辑、长期记忆、本地知识检索和证据管理。
+基于 FastAPI 与 LangGraph 的旅行规划后端，负责匿名认证、任务调度、行程规划、SSE、版本化编辑、长期记忆和证据管理。
 
 ## 核心流程
 
 1. 接收表单或自然语言需求并组装上下文。
-2. 从高德、Open-Meteo 和本地 BM25 知识库获取证据。
+2. 从高德和 Open-Meteo 获取路线、地点与天气证据。
 3. 使用 LLM 做受约束选择，不可用时回退到确定性规划器并标记降级。
 4. 校验路线、预算、日期和引用。
 5. 将行程版本、证据、任务事件和记忆持久化。
@@ -40,20 +40,13 @@ curl http://127.0.0.1:8000/api/v1/ready
 - `LLM_PROVIDER=openai_compatible`
 - `MAP_PROVIDER=amap` 与高德 Web 服务 Key
 - `WEATHER_PROVIDER=open_meteo`
-- `RAG_PROVIDER=local`
 - `APP_MODE=live`
-
-本地全国知识库：
-
-```bash
-python scripts/import_local_kb.py
-```
 
 ## API
 
 - OpenAPI 3.1 合同：[api-v1.yaml](../docs/contracts/api-v1.yaml)
 - 服务启动后可通过 `/docs` 查看交互式文档。
-- 主要能力：匿名认证、行程规划、任务/SSE、编辑提案、版本恢复、长期记忆与 RAG 检索。
+- 主要能力：匿名认证、行程规划、任务/SSE、编辑提案、版本恢复与长期记忆。
 
 ## 测试
 
@@ -75,6 +68,6 @@ python scripts/export_openapi.py --check
 ## 边界
 
 - 不代订、不支付、不购买票务。
-- 静态知识不冒充实时天气、开放时间、票价或库存。
+- 演示数据与估算结果不冒充实时天气、开放时间、票价或库存。
 - Provider 响应失败时明确记录降级，不伪造成功结果。
-- 模型、地图、数据库和 RAG 管理密钥只保存在服务端。
+- 模型、地图和数据库密钥只保存在服务端。

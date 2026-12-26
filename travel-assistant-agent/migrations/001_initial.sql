@@ -296,79 +296,6 @@ CREATE INDEX IF NOT EXISTS ix_memory_relations_source_memory_id
 CREATE INDEX IF NOT EXISTS ix_memory_relations_target_memory_id
     ON memory_relations (target_memory_id);
 
-CREATE TABLE IF NOT EXISTS rag_documents (
-    document_id VARCHAR(160) NOT NULL,
-    logical_id VARCHAR(128),
-    document_version INTEGER NOT NULL,
-    owner_key VARCHAR(64) NOT NULL,
-    device_id VARCHAR(64),
-    session_id VARCHAR(64),
-    title VARCHAR(300) NOT NULL,
-    content TEXT NOT NULL,
-    source VARCHAR(512) NOT NULL,
-    tags_json JSON NOT NULL,
-    version VARCHAR(64) NOT NULL,
-    content_hash VARCHAR(64) NOT NULL,
-    is_demo_seed BOOLEAN NOT NULL,
-    provider VARCHAR(64) NOT NULL,
-    language VARCHAR(24) NOT NULL,
-    source_class VARCHAR(32) NOT NULL,
-    license VARCHAR(160) NOT NULL,
-    publisher VARCHAR(200) NOT NULL,
-    authority VARCHAR(24) NOT NULL,
-    retrieved_at TIMESTAMP WITHOUT TIME ZONE,
-    valid_from TIMESTAMP WITHOUT TIME ZONE,
-    valid_until TIMESTAMP WITHOUT TIME ZONE,
-    city_codes_json JSON NOT NULL,
-    region_codes_json JSON NOT NULL,
-    categories_json JSON NOT NULL,
-    entity_ids_json JSON NOT NULL,
-    review_status VARCHAR(24) NOT NULL,
-    checksum VARCHAR(80) NOT NULL,
-    manifest_version VARCHAR(80) NOT NULL,
-    external_ids_json JSON NOT NULL DEFAULT '[]',
-    retired_at TIMESTAMP WITHOUT TIME ZONE,
-    created_at TIMESTAMP WITHOUT TIME ZONE NOT NULL,
-    updated_at TIMESTAMP WITHOUT TIME ZONE NOT NULL,
-    PRIMARY KEY (document_id),
-    CONSTRAINT uq_rag_owner_content UNIQUE (owner_key, content_hash)
-);
-CREATE INDEX IF NOT EXISTS ix_rag_documents_device_id ON rag_documents (device_id);
-CREATE INDEX IF NOT EXISTS ix_rag_documents_logical_id ON rag_documents (logical_id);
-CREATE INDEX IF NOT EXISTS ix_rag_documents_owner_key ON rag_documents (owner_key);
-CREATE INDEX IF NOT EXISTS ix_rag_documents_session_id ON rag_documents (session_id);
-
-CREATE TABLE IF NOT EXISTS rag_chunks (
-    chunk_id VARCHAR(64) NOT NULL,
-    document_id VARCHAR(160) NOT NULL,
-    chunk_index INTEGER NOT NULL,
-    content TEXT NOT NULL,
-    terms_json JSON NOT NULL,
-    length INTEGER NOT NULL,
-    created_at TIMESTAMP WITHOUT TIME ZONE NOT NULL,
-    PRIMARY KEY (chunk_id),
-    UNIQUE (document_id, chunk_index),
-    FOREIGN KEY(document_id) REFERENCES rag_documents (document_id) ON DELETE CASCADE
-);
-CREATE INDEX IF NOT EXISTS ix_rag_chunks_document_id ON rag_chunks (document_id);
-
-CREATE TABLE IF NOT EXISTS rag_ingestions (
-    ingestion_id VARCHAR(64) NOT NULL,
-    owner_key VARCHAR(128) NOT NULL,
-    manifest_version VARCHAR(80) NOT NULL,
-    status VARCHAR(24) NOT NULL,
-    document_versions_json JSON NOT NULL,
-    index_version VARCHAR(128),
-    accepted_at TIMESTAMP WITHOUT TIME ZONE NOT NULL,
-    started_at TIMESTAMP WITHOUT TIME ZONE,
-    finished_at TIMESTAMP WITHOUT TIME ZONE,
-    error_json JSON,
-    degraded BOOLEAN NOT NULL,
-    PRIMARY KEY (ingestion_id)
-);
-CREATE INDEX IF NOT EXISTS ix_rag_ingestions_owner_key
-    ON rag_ingestions (owner_key);
-
 CREATE TABLE IF NOT EXISTS tool_cache (
     cache_key VARCHAR(64) NOT NULL,
     owner_key VARCHAR(64),
@@ -414,8 +341,6 @@ ALTER TABLE tasks
     ADD COLUMN IF NOT EXISTS attempt_started_at TIMESTAMP WITHOUT TIME ZONE;
 ALTER TABLE tool_cache
     ADD COLUMN IF NOT EXISTS owner_key VARCHAR(64);
-ALTER TABLE rag_documents
-    ADD COLUMN IF NOT EXISTS external_ids_json JSON NOT NULL DEFAULT '[]';
 ALTER TABLE memories
     ADD COLUMN IF NOT EXISTS valid_from TIMESTAMP WITHOUT TIME ZONE;
 ALTER TABLE memories
@@ -431,16 +356,6 @@ ALTER TABLE idempotency_keys
     ALTER COLUMN resource_id TYPE VARCHAR(200);
 ALTER TABLE evidence_items
     ALTER COLUMN title TYPE VARCHAR(300);
-ALTER TABLE rag_chunks
-    DROP CONSTRAINT IF EXISTS rag_chunks_document_id_fkey;
-ALTER TABLE rag_documents
-    ALTER COLUMN document_id TYPE VARCHAR(160),
-    ALTER COLUMN title TYPE VARCHAR(300);
-ALTER TABLE rag_chunks
-    ALTER COLUMN document_id TYPE VARCHAR(160);
-ALTER TABLE rag_chunks
-    ADD CONSTRAINT rag_chunks_document_id_fkey
-    FOREIGN KEY (document_id) REFERENCES rag_documents (document_id) ON DELETE CASCADE;
 CREATE INDEX IF NOT EXISTS ix_idempotency_keys_expires_at
     ON idempotency_keys (expires_at);
 CREATE INDEX IF NOT EXISTS ix_tool_cache_owner_key ON tool_cache (owner_key);

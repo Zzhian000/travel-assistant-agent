@@ -6,7 +6,6 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-import pytest
 from conftest import auth_headers, authenticate, full_brief
 from fastapi.testclient import TestClient
 from sqlalchemy import select
@@ -168,31 +167,6 @@ def test_expired_memory_cleanup_redacts_idempotency_body_and_blocks_replay(
     assert replay.status_code == 409, replay.text
     assert replay.json()["error"]["code"] == "MEMORY_TOMBSTONED"
     assert sentinel not in replay.text
-
-
-@pytest.mark.parametrize(
-    "phrase",
-    [
-        "会下雪吗",
-        "需要买票吗",
-        "is the museum open",
-        "should I pack an umbrella",
-        "适合穿短袖吗",
-    ],
-)
-def test_natural_language_time_sensitive_synonyms_fail_closed(client: TestClient, phrase: str):
-    auth = authenticate(client)
-    response = client.post(
-        "/api/v1/rag/search",
-        headers=auth_headers(auth),
-        json={"query": f"杭州 {phrase}", "top_k": 5},
-    )
-    assert response.status_code == 200, response.text
-    body = response.json()
-    assert body["time_sensitive_fact_status"] == "unavailable"
-    assert body["degraded"] is True
-    assert body["results"] == []
-    assert "实时" in body["coverage_note"]
 
 
 def test_session_delete_blocks_an_already_authenticated_plan_write(app, monkeypatch):

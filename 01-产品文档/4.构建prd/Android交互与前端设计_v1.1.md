@@ -2,12 +2,12 @@
 
 > 版本：v1.1（2026-12-25 初步上线版范围同步）｜日期：2026-12-25｜状态：已纳入“4.构建prd”的产品文档更新稿
 > 评审对象：产品范围、Agent 框架、项目结构、[后端架构评审与工程补充](../6.本地部署/后端架构评审与工程补充_v1.1.md)、`旅游规划Agent架构图.pdf` v1.0，以及 `datawhalechina/hello-agents`。
-> 实现基线：[launch-v1.md](../../travel-assistant-agent/docs/architecture/launch-v1.md)、[memory-and-rag.md](../../travel-assistant-agent/docs/architecture/memory-and-rag.md)、[api-v1.yaml](../../travel-assistant-agent/docs/contracts/api-v1.yaml) 与 [contract-summary.md](../../travel-assistant-agent/docs/contracts/contract-summary.md) 冻结稿为客户端契约基线；长期记忆权威为 PostgreSQL（开发 SQLite），本文与实际接口、字段、状态、存储、TTL、清除或运行模式冲突时，以冻结稿为准。
-> 文档边界：本文把产品流程落成 Android 交互、服务端匿名作用域记忆与授权、受控 RAG 引用、状态所有权、SSE 恢复、版本冲突和可访问性规范。本文仍为评审稿，不代表负责人已批准。
+> 实现基线：[launch-v1.md](../../travel-assistant-agent/docs/architecture/launch-v1.md)、[memory.md](../../travel-assistant-agent/docs/architecture/memory.md)、[api-v1.yaml](../../travel-assistant-agent/docs/contracts/api-v1.yaml) 与 [contract-summary.md](../../travel-assistant-agent/docs/contracts/contract-summary.md) 冻结稿为客户端契约基线；长期记忆权威为 PostgreSQL（开发 SQLite），本文与实际接口、字段、状态、存储、TTL、清除或运行模式冲突时，以冻结稿为准。
+> 文档边界：本文把产品流程落成 Android 交互、服务端匿名作用域记忆与授权、证据与来源展示、状态所有权、SSE 恢复、版本冲突和可访问性规范。本文仍为评审稿，不代表负责人已批准。
 
 ## 1. 评审结论
 
-现有方案已经解决了“是否使用 LangGraph、是否做证据与确定性校验、是否让用户确认后再提交”等主方向问题。按用户 2026-12-25 范围，客户端还必须解决：**无登录下的匿名设备作用域、首次记忆同意、服务端长期记忆管理与双端清除、RAG 引用与时效、无 Key Demo 标识，以及状态如何恢复。**
+现有方案已经解决了“是否使用 LangGraph、是否做证据与确定性校验、是否让用户确认后再提交”等主方向问题。按用户范围，客户端还必须解决：**无登录下的匿名设备作用域、首次记忆同意、服务端长期记忆管理与双端清除、证据来源与时效、无 Key Demo 标识，以及状态如何恢复。**
 
 本稿建议采用以下十一条前端原则：
 
@@ -34,7 +34,7 @@
 - 查看、编辑、暂停、删除服务端记忆，撤回同意、清空全部记忆或清除整个匿名作用域；拒绝授权仍可使用当前会话；v1 不导出；
 - 表单与自然语言形成 `TripBrief`，展示记忆预填来源、默认值、推断项和待澄清项；
 - 提交异步规划任务，展示真实阶段，支持取消、失败恢复和澄清后继续；
-- 查看按日行程、预算口径、RAG 引用/来源/更新时间/有效期、锁定项和警告；
+- 查看按日行程、预算口径、证据来源/更新时间/有效期、锁定项和警告；
 - 对已确认行程发起调整，审阅 `ChangeProposal` 的 diff，再确认、拒绝或撤销；
 - 断网或进程重启后恢复最后已确认版本、输入草稿和进行中的任务；无 Key 环境仍可进入明确标识的 Demo。
 
@@ -69,7 +69,7 @@
 | 旅行简报 | `brief_editor` | 以表单或自然语言收集与校正约束 | 新建旅行或编辑草稿 | 产生 `brief_version` 并进入规划 |
 | 规划进度 | `task_progress` | 展示真实阶段、澄清问题、取消和失败恢复 | 任务为 `queued/running/awaiting_input` | 澄清恢复、取消、重试或进入可读结果 |
 | 行程总览 | `trip_overview` | 按日查看时间线、地图、交通腿、锁定与警告 | 存在当前已确认版本，或用户查看明确标记的降级候选 | 发起调整、查看证据/预算或返回首页 |
-| 预算与依据 | `trip_evidence` | 解释价格口径、分项、未知项、RAG 引用、来源与时效 | 从行程条目或预算摘要进入 | 返回定位原条目 |
+| 预算与依据 | `trip_evidence` | 解释价格口径、分项、未知项、证据来源与时效 | 从行程条目或预算摘要进入 | 返回定位原条目 |
 | 调整与对比 | `change_review` | 输入变化、等待提案、查看 diff 并确认/拒绝 | 对已确认版本发起调整 | 新版本生效、拒绝或处理冲突 |
 | 记忆与数据 | `memory_center` | 切换三类同意，查看/编辑/暂停/删除服务端记忆，清空长期记忆或清除整个匿名作用域，查看双端进度、隐私与边界 | 任意稳定页面 | 服务端回执 + 本地清理后完成，或返回 |
 | 首次记忆选择 | `memory_consent` | 首次说明无登录、服务端匿名作用域存储、`not_asked` 默认与拒绝后果 | 首次启动或撤回后重选 | 按类别授权或选择仅本次使用 |
@@ -263,7 +263,7 @@ SSE 客户端要求：
 - 用户可见错误分为：输入需修改、网络/连接、暂时不可用、数据覆盖不足、约束无法满足、版本/提案冲突、内部错误。
 - `plan.completed` 只允许对应已通过硬校验并已提交的版本；若两轮修复后仍有阻断约束，任务以可控失败返回部分候选引用与 `unmetConstraints`，页面展示未满足约束、重试与修改条件入口，不得展示伪完整草稿或冒充已确认计划。
 - 非阻断警告可以随有效版本展示，但要有数量、分类和可进入详情页的明确入口。
-- `APP_MODE=demo` 固定展示“本地演示·演示数据，非实时”；`live` 下返回 `degraded=true` 时逐项说明 RAGFlow/embedding/rerank 回退或核心实时能力缺失，禁止用静态知识库或演示种子补齐。
+- `APP_MODE=demo` 固定展示“本地演示·演示数据，非实时”；`live` 下返回 `degraded=true` 时逐项说明地图、天气或模型能力缺失，禁止用演示种子补齐。
 - “重试”创建带 `retry_of_task_id` 的新任务；“修改条件”返回简报或调整页；缺数据时显示具体失败范围，不提供“编几个景点继续”的兜底。
 
 ### 5.5 行程总览、地图与证据
@@ -271,7 +271,7 @@ SSE 客户端要求：
 - 顶部明确显示目的地、日期、人数、版本号和状态标签（当前已确认/待确认提案/降级草稿只允许在明确页面出现）。
 - 按日分段展示时间线：地点/活动、停留、交通腿、缓冲、餐饮、住宿区域与机动建议；锁定项有文字标签和图标。
 - 地图与列表围绕同一 `dayId/itemId` 联动；切换日或替换局部条目时保留可保留的视口与列表锚点，不强行回到页面顶部。
-- 每条 POI 或事实都可打开证据详情：提供方、来源标题、获取/更新时间、适用时间、有效期、状态、覆盖字段和可回查链接；RAG 项额外显示引用片段与来源；外部链接明确提示离开应用。
+- 每条 POI 或事实都可打开证据详情：提供方、来源标题、获取/更新时间、适用时间、有效期、状态、覆盖字段和可回查链接；外部链接明确提示离开应用。
 - 证据状态用文字标签表达：`sourced` 已核实来源、`estimated` 估算、`user_provided` 用户填写、`unverified` 待核实、`unavailable` 暂无数据；`freshness` 按契约表达 `live/static_reference/expiring/expired/unknown`。不得把“有来源”写成“实时绝对准确”，`expired` 或下线条目不得作为当前已核实事实。
 - 预算默认以七类口径展示分项、总额、人均、已知总额、未知项数量和与预算的差额；未知价格显示 `—` 与“待核实”，绝不显示 0。
 - 地图渲染失败时保留完整列表、交通腿与来源入口；初步上线版不依赖客户端截图导出含地图长图。
@@ -306,7 +306,7 @@ SSE 客户端要求：
 - 清除回执必须代表服务端已建立删除栅栏；此前已进入鉴权或正在并行 research 的请求不得在回执后重新提交行程、版本、证据、working memory 或缓存，客户端也不得以离线草稿自动复活旧 scope。
 - 双端完成前显示待处理状态并阻断旧缓存继续使用；若网络失败，持久化幂等删除意图并重试；`pending_cleanup` 展示服务端物理清理状态/期限，不显示“全部物理副本已清除”。
 - 日志、崩溃上报和埋点使用白名单字段及匿名 ID，不上传原始自然语言、精确位置、预算、记忆原文或个人偏好正文。
-- 外部链接、知识库文本和工具内容均按不可信内容处理；客户端不接受模型输出的 HTML 指令，不展示隐藏思维链、系统提示词或原始工具载荷。
+- 外部链接和工具内容均按不可信内容处理；客户端不接受模型输出的 HTML 指令，不展示隐藏思维链、系统提示词或原始工具载荷。
 
 ## 6. 前后端契约与客户端职责
 
@@ -464,7 +464,7 @@ android/
 
 ### 9.1 关键组件语义
 
-- **证据标签**：状态文字 + 图标 + 更新/有效时间短文本；RAG 项展示引用入口，`expired` 单独提示；颜色仅做辅助。
+- **证据标签**：状态文字 + 图标 + 更新/有效时间短文本；可回查项展示来源入口，`expired` 单独提示；颜色仅做辅助。
 - **Demo 标识**：固定横条“本地演示·非实时”；所有结果页、证据页与记忆页持续可见。
 - **记忆标签**：展示“来自记忆/用户确认/到期时间”，允许直接“修改/忘记”，不用模糊星标代替控制。
 - **预算项**：金额、币种、口径、状态、来源入口同时出现；未知项不参与已知总额的确定表述。
@@ -489,7 +489,7 @@ android/
 - 不记录完整用户请求、精确位置、预算、同行偏好到默认日志；调试开关不能在生产包静默启用。
 - 不显示模型系统提示词、原始工具 JSON、隐藏思维链或内部校验栈；只显示安全错误码和用户可行动说明。
 - 生命周期清除、scope 清除、版本恢复、提案确认等关键操作有服务端 token 与 scope 归属校验；客户端隐藏按钮不等于权限控制。
-- 外部 RAGFlow/知识片段、服务端记忆候选和工具载荷都按不可信数据渲染；不得借记忆内容修改系统提示或工具权限。
+- 外部工具载荷、服务端记忆候选和用户输入都按不可信数据渲染；不得借记忆内容修改系统提示或工具权限。
 
 ## 10. 测试与验收
 
@@ -500,10 +500,10 @@ android/
 3. **SSE 夹具测试**：订阅前已完成、重复、乱序、缺号、心跳、断流、重连、鉴权失败、取消与完成竞争。
 4. **本地加密状态/生命周期测试**：AES-GCM 随机 IV、损坏重置、备份恢复、密钥轮换、旋转、进程恢复、离线、缓存版本落后、待清除记录。
 5. **记忆控制测试**：默认 `not_asked`/拒绝、三类授权、无授权 0 读写、ETag 编辑、冲突 412、单条删除、清空全部记忆与清除整个 scope、双端回执失败重试和缓存不复活。
-6. **运行时与 RAG 测试**：`APP_MODE=demo` 固定标识、禁外呼、数据库业务表 + 应用层 BM25-style（当前不使用 SQLite FTS5 虚表或向量）引用与时效、`APP_MODE=live` `/ready` 状态、RAGFlow 回退与 `degraded=true`。
-7. **Compose UI 测试**：授权、记忆中心、表单校验、澄清、RAG 来源详情、预算未知项、diff、冲突、TalkBack 语义与字体缩放。
+6. **运行时与工具测试**：`APP_MODE=demo` 固定标识与禁外呼、证据来源与时效、`APP_MODE=live` `/ready` 状态、工具降级与 `degraded=true`。
+7. **Compose UI 测试**：授权、记忆中心、表单校验、澄清、证据来源详情、预算未知项、diff、冲突、TalkBack 语义与字体缩放。
 8. **端到端测试**：真机从匿名初始化、首次选择、新建、规划、澄清、结果、调整、确认、撤销到服务端记忆管理与双端清除，并核对服务端版本与本地缓存。
-9. **故障注入**：工具超时、空结果、模型 Schema 错误、版本 412、提案 409、目标依赖 503、RAGFlow/清除接口失败。
+9. **故障注入**：地图/天气工具超时、空结果、模型 Schema 错误、版本 412、提案 409、目标依赖 503、清除接口失败。
 
 ### 10.2 前端验收清单
 
@@ -525,8 +525,8 @@ android/
 | FE-14 | 故障恢复 | 地图或单个工具失败时仍可读取其他内容和错误范围，不出现空白页或假地点 | F-03、F-11 |
 | FE-15 | 首次记忆授权 | 初始 `not_asked` 三类 false；仅本次=denied；三类逐项授权/撤回；拒绝后不读不写且可完成全流程 | F-12、F-16 |
 | FE-16 | 记忆管理与双端清除 | 服务端列表/来源/期限；编辑 412、暂停/删除/清空正常；服务端回执 + 本地清理完成才成功；v1 不导出 | F-12 |
-| FE-17 | RAG 引用与时效 | 知识性主张可查看来源/更新/有效期；`expired/retired/未覆盖/不可用` 表达明确；实时字段不靠静态库 | F-07、F-15 |
-| FE-18 | Demo 与真实模式 | `APP_MODE=demo` 可跑通并显示演示条；`live` 由 `/ready` 判能力，可选 RAGFlow 缺失回退本地并显示 `degraded` | F-11、F-16 |
+| FE-17 | 证据来源与时效 | 地图、天气与用户输入可查看来源/更新/有效期；`expired/未覆盖/不可用` 表达明确；实时字段不靠模型补齐 | F-07、F-15 |
+| FE-18 | Demo 与真实模式 | `APP_MODE=demo` 可跑通并显示演示条；`live` 由 `/ready` 判能力，工具缺失时明确标记并显示 `degraded` | F-11、F-16 |
 
 ### 10.3 固定夹具最小集合
 
@@ -539,7 +539,7 @@ android/
 - 版本冲突：确认请求收到 412，并返回最新快照与 diff；
 - 清除离线：本地已有待清除标记，重启后先完成服务器清除。
 - 记忆冲突/清除：默认 `not_asked`、ETag 412、离线修改待重试、清空记忆与清除 scope 中断重开、服务端回执失败与成功、双端清理完成。
-- Demo/Live：`APP_MODE=demo` 禁外呼、`/ready` 503/降级、RAGFlow 超时回退本地。
+- Demo/Live：`APP_MODE=demo` 禁外呼、`/ready` 503/降级、地图或天气工具超时按能力缺口处理。
 
 ## 11. 待确认事项与风险
 
@@ -556,7 +556,7 @@ android/
 | FE-R3 | 伪进度、假兜底地点与默认 0 价格 | 破坏可信度并可能误导用户 | 只渲染服务端真实事件；未知值保持未知；禁止伪造兜底 |
 | FE-R4 | 第三方内容注入客户端 UI | 可能触发恶意链接、错误指令或数据泄露 | 纯文本渲染、URL 白名单、无密钥、无原始提示词和思维链 |
 | FE-R5 | 同意/撤回状态与服务端写入竞态 | 未授权或撤回后仍写记忆 | 服务端按 token scope 与当前 consent 再校验；客户端撤回后刷新 Consent 并失效缓存 |
-| FE-R6 | 静态 RAG 过期或不覆盖 | 把历史攻略/价格/开放时间当实时 | 契约 `freshness`、许可证与有效日期强过滤；`expired`/不活跃版本不可用 |
+| FE-R6 | 外部工具结果过期、缺失或不覆盖 | 把历史价格/开放时间当实时事实 | 展示来源、查询时间与有效期；失效、缺失或不可用结果不得进入已确认事实 |
 | FE-R7 | Demo 数据被误当真实结果 | 演示价格/雨天/路线误导决策 | 固定 Demo 横条、禁外呼、种子 fixture 标记与发布清单检查 |
 
 ## 12. 对目录图与交付文档的对应关系
@@ -588,16 +588,16 @@ helloagents-trip-planner/
 
 ### P0：契约与状态骨架
 
-- 以 `api-v1.yaml` 冻结 `TripBrief`、`TaskSnapshot`、`PlanVersion`、`ChangeProposal`、`Memory/MemoryConsent`、`RetrievedChunk/RagSearchResponse`、`ReadyResponse`、`DeletionReceipt`、`SseEvent` 与错误码；
-- 建立固定 SSE 序列、版本冲突、`not_asked`/拒绝/授权、ETag 冲突、双端清除、`APP_MODE` 与 RAG 回退夹具；
+- 以 `api-v1.yaml` 冻结 `TripBrief`、`TaskSnapshot`、`PlanVersion`、`ChangeProposal`、`Memory/MemoryConsent`、`EvidenceItem`、`ReadyResponse`、`DeletionReceipt`、`SseEvent` 与错误码；
+- 建立固定 SSE 序列、版本冲突、`not_asked`/拒绝/授权、ETag 冲突、双端清除、`APP_MODE` 与工具降级夹具；
 - 完成 OkHttp REST/SSE、TokenVault 密文凭据、Keystore AES-GCM 加密状态文件、`/ready` 状态与关键页面状态机，不接真实模型。
 
 退出条件：所有状态夹具通过；未同意 0 写入；进程重启和缺号事件不会重复提交、误写记忆或误切换版本。
 
 ### P1：主流程页面
 
-- 完成默认 `not_asked` 初启、记忆中心、首页、简报、真实进度、澄清、结果、RAG 引用/时效与预算页；
-- 先接入 `APP_MODE=demo` 种子与数据库业务表 + 应用层 BM25-style（当前不使用 SQLite FTS5 虚表或向量），固定展示演示标识；再接入 `/ready`、真实适配器与 `degraded`；
+- 完成默认 `not_asked` 初启、记忆中心、首页、简报、真实进度、澄清、结果、证据来源/时效与预算页；
+- 先接入 `APP_MODE=demo` 演示种子，固定展示演示标识；再接入 `/ready`、真实地图/天气/模型适配器与 `degraded`；
 - 真机验证服务端权威记忆 CRUD、取消、失败、离线只读、恢复和双端清除。
 
 退出条件：FE-01 至 FE-06、FE-10、FE-12 至 FE-18 中属本阶段项通过。
@@ -635,13 +635,14 @@ helloagents-trip-planner/
 - Agent 主干、数据契约与阶段边界：[Agent 开发框架与架构优化](../6.本地部署/Agent开发框架与架构优化_v1.1.md)；
 - 项目目录与模块职责：[项目结构说明](../6.本地部署/项目结构说明_v1.1.md)；
 - 后端状态、事件、冲突与清除契约：[后端架构评审与工程补充](../6.本地部署/后端架构评审与工程补充_v1.1.md)；
-- 冻结实现基线：[launch-v1.md](../../travel-assistant-agent/docs/architecture/launch-v1.md)、[memory-and-rag.md](../../travel-assistant-agent/docs/architecture/memory-and-rag.md)、[api-v1.yaml](../../travel-assistant-agent/docs/contracts/api-v1.yaml)、[contract-summary.md](../../travel-assistant-agent/docs/contracts/contract-summary.md)；
-- 当前后端实现证据：[backend/README.md](../../travel-assistant-agent/backend/README.md)（数据库持久化 `graph_state`、任务租约/`attempt` fencing、持久 `task_events`、任务边界恢复；本地 RAG 为应用层 BM25-style）；
-- 长期记忆、RAG、Demo 与初步上线专项：[长期记忆与 RAG 设计 v1.1](../3.需求分析/长期记忆与RAG设计_v1.1.md)；
+- 冻结实现基线：[launch-v1.md](../../travel-assistant-agent/docs/architecture/launch-v1.md)、[memory.md](../../travel-assistant-agent/docs/architecture/memory.md)、[api-v1.yaml](../../travel-assistant-agent/docs/contracts/api-v1.yaml)、[contract-summary.md](../../travel-assistant-agent/docs/contracts/contract-summary.md)；
+- 当前后端实现证据：[backend/README.md](../../travel-assistant-agent/backend/README.md)（数据库持久化 `graph_state`、任务租约/`attempt` fencing、持久 `task_events`、任务边界恢复）；
+- 长期记忆、Demo 与初步上线专项：[长期记忆设计 v1.1](../3.需求分析/长期记忆设计_v1.1.md)；
 - 最新范围输入：`S-005`，见 [来源与证据登记](../1.项目背景/来源与证据登记.md)；
 - 用户本地输入：`旅游规划Agent架构图.pdf` v1.0；
 - 开源参考：`https://github.com/datawhalechina/hello-agents`，审阅提交 `8e7cfaac1449512e12d85d8bf10271bfa39a8b9e`。
 
 本文中的实现方式、页面状态与验收条目均为基于已观察输入形成的评审建议；用户访谈、真实工具时延、供应商授权、设备性能与触达指标仍属于“未覆盖 / 待确认”，需在 P0/P1 原型中验证。
 
-**修订记录（2026-12-25）**：依据用户最新范围、冻结架构/契约与后端确认实现，统一匿名作用域记忆、运行时和双端清除，并明确客户端只依赖任务快照、`task_events` 与任务边界恢复；不宣称官方 Checkpointer 或逐节点 checkpoint 重放，本地 RAG 为数据库业务表 + 应用层 BM25-style；不引入登录/账号页面。
+**修订记录（2026-12-25）**：依据用户范围、冻结架构/契约与后端确认实现，统一匿名作用域记忆、运行时和双端清除，并明确客户端只依赖任务快照、`task_events` 与任务边界恢复；不宣称官方 Checkpointer 或逐节点 checkpoint 重放；不引入登录/账号页面。
+**修订记录（2026-12-26）**：移除早期静态资料检索功能及对应页面、字段和测试，只保留地图、天气、预算、用户记忆与证据来源展示。

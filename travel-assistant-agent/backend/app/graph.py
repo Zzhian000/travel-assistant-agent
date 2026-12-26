@@ -555,7 +555,6 @@ def _make_plan(
         "generation": {
             "planner_provider": llm_info.get("provider", "deterministic_local"),
             "planner_status": llm_info.get("status", "demo"),
-            "rag_provider": state.get("provider_info", {}).get("rag", {}),
             "is_realtime": False,
         },
         "generated_at": utcnow().isoformat(),
@@ -740,7 +739,7 @@ def run_trip_graph(
         return {"brief": enriched_brief, "memory_context": memories}
 
     def research(state: TripGraphState) -> TripGraphState:
-        started = runtime.start_node("research", "检索候选地点、天气与 RAG 证据")
+        started = runtime.start_node("research", "检索候选地点与天气证据")
         brief = state["brief"]
         # These three research dependencies are independent. Each branch owns its
         # SQLAlchemy Session so SQLite/PostgreSQL connections are never shared
@@ -811,7 +810,6 @@ def run_trip_graph(
             ) as pool:
                 futures = [
                     pool.submit(run_branch, "discover_pois", copy.deepcopy(brief)),
-                    pool.submit(run_branch, "research_rag", copy.deepcopy(brief)),
                     pool.submit(run_branch, "weather", copy.deepcopy(brief)),
                 ]
                 pending = set(futures)
@@ -828,15 +826,14 @@ def run_trip_graph(
             session.rollback()
         if persist_error is not None:
             raise persist_error
-        discover_future, rag_future, weather_future = futures
+        discover_future, weather_future = futures
         candidates = discover_future.result()
-        rag_evidence = rag_future.result()
         weather_evidence = weather_future.result()
         runtime.check_cancelled()
         runtime.provider_hub.metrics["warnings"] = list(
             dict.fromkeys(runtime.provider_hub.metrics["warnings"])
         )
-        evidence = list(candidates) + rag_evidence + weather_evidence
+        evidence = list(candidates) + weather_evidence
         warnings = list(
             dict.fromkeys([*state.get("warnings", []), *runtime.provider_hub.metrics["warnings"]])
         )
@@ -848,7 +845,6 @@ def run_trip_graph(
             {
                 "candidate_count": len(candidates),
                 "evidence_count": len(evidence),
-                "rag_provider": providers["rag"]["active_provider"],
                 "map_provider": providers["maps"]["active_provider"],
             },
         )
@@ -1030,7 +1026,7 @@ def run_trip_graph(
             session,
             list(dict.fromkeys([*state.get("evidence_ids", []), *plan.get("evidence_ids", [])])),
         )
-        # Include weather/RAG evidence even though they are not POI field references.
+        # Include weather evidence even though it is not a POI field reference.
         all_ids = list(
             dict.fromkeys(
                 [

@@ -462,7 +462,6 @@ class ValidationSummary(ContractModel):
 class EvidenceItem(ContractModel):
     evidence_id: str
     source_type: Literal[
-        "rag",
         "route_tool",
         "weather_tool",
         "place_tool",
@@ -485,9 +484,6 @@ class EvidenceItem(ContractModel):
     mode: Literal["demo", "live"]
     degraded: bool = False
     citation_label: str
-    document_id: str | None
-    document_version: int | None
-    chunk_id: str | None
     content_sha256: str | None = None
 
 
@@ -757,125 +753,6 @@ class DeletionReceipt(ContractModel):
     accepted_at: datetime
     purge_deadline: datetime
     cleared_categories: list[str] = Field(min_length=1)
-
-
-class RagSearchFilters(ContractModel):
-    city_codes: list[str] = Field(default_factory=list)
-    region_codes: list[str] = Field(default_factory=list)
-    categories: list[str] = Field(default_factory=list)
-    entity_ids: list[str] = Field(default_factory=list)
-    language: str | None = None
-    as_of_date: date | None = None
-    source_classes: list[
-        Literal["official", "curated_guide", "seed_demo", "user_provided_controlled"]
-    ] = Field(default_factory=list)
-
-
-class RagSearchRequest(ContractModel):
-    query: str = Field(min_length=1, max_length=2000)
-    filters: RagSearchFilters = Field(default_factory=RagSearchFilters)
-    top_k: int = Field(default=5, ge=1, le=10)
-    candidate_k: int = Field(default=20, ge=5, le=40)
-    allow_fallback: bool = True
-    rerank: bool = False
-    locale: str = "zh-CN"
-
-
-class RetrievedChunk(ContractModel):
-    chunk_id: str
-    document_id: str
-    document_version: int = Field(ge=1)
-    title: str
-    text: str
-    snippet: str
-    score: float
-    source_class: Literal["official", "curated_guide", "seed_demo", "user_provided_controlled"]
-    authority: Literal["official", "curated", "community", "seed"]
-    source_uri: str | None
-    license: str
-    retrieved_at: datetime
-    valid_until: datetime | None
-    freshness: Literal["live", "static_reference", "expiring", "expired", "unknown"]
-
-
-class RagSearchResponse(ContractModel):
-    retrieval_id: str
-    retrieval_mode: Literal["local", "local_seed", "ragflow"]
-    provider: str
-    degraded: bool
-    fallback_from: Literal["ragflow"] | None
-    index_version: str
-    results: list[RetrievedChunk] = Field(max_length=10)
-    coverage_note: str
-    time_sensitive_fact_status: Literal["not_time_sensitive", "unavailable", "served_by_live_tool"]
-    latency_ms: int = Field(ge=0)
-
-
-class RagIngestDocument(ContractModel):
-    document_id: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]{1,127}$")
-    title: str = Field(min_length=1, max_length=300)
-    language: str = Field(pattern=r"^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})?$")
-    source_class: Literal["official", "curated_guide", "seed_demo", "user_provided_controlled"]
-    source_uri: str
-    license: str = Field(min_length=1, max_length=160)
-    publisher: str = Field(min_length=1, max_length=200)
-    authority: Literal["official", "curated", "community", "seed"]
-    retrieved_at: datetime
-    valid_from: datetime | None = None
-    valid_until: datetime
-    city_codes: list[str] = Field(default_factory=list)
-    region_codes: list[str] = Field(default_factory=list)
-    categories: list[str] = Field(min_length=1)
-    entity_ids: list[str] = Field(default_factory=list)
-    review_status: Literal["approved"]
-    reviewer: str | None = None
-    checksum: str = Field(pattern=r"^sha256:[a-f0-9]{64}$")
-    content_text: str = Field(min_length=1, max_length=500000)
-
-
-class RagIngestRequest(ContractModel):
-    manifest_version: str = Field(min_length=1, max_length=80)
-    documents: list[RagIngestDocument] = Field(min_length=1, max_length=20)
-
-
-class RagDocumentVersionRef(ContractModel):
-    document_id: str
-    document_version: int = Field(ge=1)
-    checksum: str
-
-
-class RagIngestionAccepted(ContractModel):
-    ingestion_id: str
-    status: Literal["queued", "indexing"]
-    status_url: str
-    document_versions: list[RagDocumentVersionRef]
-    accepted_at: datetime
-    degraded: bool
-
-
-class RagIngestionStatus(ContractModel):
-    ingestion_id: str
-    status: Literal["queued", "indexing", "validating", "shadow_index", "completed", "failed"]
-    document_versions: list[dict[str, Any]]
-    index_version: str | None
-    accepted_at: datetime
-    started_at: datetime | None
-    finished_at: datetime | None
-    error: ErrorDetail | None
-
-
-class RagRetireRequest(ContractModel):
-    reason: str = Field(min_length=1, max_length=500)
-    effective_at: datetime
-
-
-class RagRetireReceipt(ContractModel):
-    document_id: str
-    document_version: int
-    status: Literal["retiring", "retired"]
-    effective_at: datetime
-    index_version: str
-    message: str
 
 
 class HealthResponse(ContractModel):

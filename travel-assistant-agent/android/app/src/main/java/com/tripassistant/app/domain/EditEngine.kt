@@ -154,7 +154,7 @@ object EditEngine {
                             category = "室内文化",
                             description = "雨天友好的室内展馆方案；开放与预约状态出发前需复核。",
                             location = "玉皇山路 · 西湖景区南线",
-                            sourceIds = listOf("seed-rag-silk", "seed-map-demo"),
+                            sourceIds = listOf("seed-museum-silk", "seed-map-demo"),
                             tags = listOf("室内", "雨天友好", "演示种子"),
                             transitAfter = item.transitAfter?.copy(
                                 note = "建议打车约 16 分钟；雨天预留 10 分钟缓冲",

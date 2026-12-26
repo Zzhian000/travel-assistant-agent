@@ -40,5 +40,3 @@ travel-assistant-agent/backend/data/*.db-wal
 travel-assistant-agent/backend/reports/*.log
 travel-assistant-agent/backend/reports/live-smoke*.json
 travel-assistant-agent/backend/reports/remote-live-smoke.json
-travel-assistant-agent/knowledge/national/raw/
-travel-assistant-agent/knowledge/national/documents.draft.jsonl

@@ -665,7 +665,7 @@ def search_memories(
     setting = get_device_setting(session, device_id, default_enabled=False)
     if not long_term_consent_granted(setting):
         return MemorySearchResponse(
-            query=payload.query, provider="local_bm25_hash", items=[], total_searched=0
+            query=payload.query, provider="local_hash", items=[], total_searched=0
         )
     now = utcnow()
     stmt = select(Memory).where(
@@ -677,7 +677,7 @@ def search_memories(
     allowed_kinds = [kind for kind in requested_kinds if category_allowed(setting, kind)]
     if not allowed_kinds:
         return MemorySearchResponse(
-            query=payload.query, provider="local_bm25_hash", items=[], total_searched=0
+            query=payload.query, provider="local_hash", items=[], total_searched=0
         )
     stmt = stmt.where(Memory.kind.in_(allowed_kinds))
     allowed_statuses = ["active"]
@@ -695,7 +695,7 @@ def search_memories(
     ]
     if not rows:
         return MemorySearchResponse(
-            query=payload.query, provider="local_bm25_hash", items=[], total_searched=0
+            query=payload.query, provider="local_hash", items=[], total_searched=0
         )
 
     query_terms = term_frequencies(payload.query)
@@ -749,7 +749,7 @@ def search_memories(
     max_score = max((item[0] for item in selected), default=1.0) or 1.0
     return MemorySearchResponse(
         query=payload.query,
-        provider="local_bm25_hash",
+        provider="local_hash",
         items=[
             MemorySearchHit(
                 memory=MemoryResponse(**memory_to_dict(row)),

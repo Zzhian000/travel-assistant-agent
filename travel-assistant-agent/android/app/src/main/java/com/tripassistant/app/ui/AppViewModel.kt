@@ -39,8 +39,6 @@ import com.tripassistant.app.domain.model.MemorySearchState
 import com.tripassistant.app.domain.model.PendingClarification
 import com.tripassistant.app.domain.model.PlanVersion
 import com.tripassistant.app.domain.model.ProposalStatus
-import com.tripassistant.app.domain.model.RagSearchState
-import com.tripassistant.app.domain.model.RagStatus
 import com.tripassistant.app.domain.model.StageStatus
 import com.tripassistant.app.domain.model.TaskEvent
 import com.tripassistant.app.domain.model.TaskKind
@@ -1027,53 +1025,6 @@ class AppViewModel internal constructor(
         }
     }
 
-    fun searchRag(query: String) {
-        if (rejectIfDeleteBlocked()) return
-        val trimmed = query.trim()
-        if (trimmed.isBlank()) {
-            _state.update { it.copy(ragSearch = RagSearchState()) }
-            return
-        }
-        _state.update { it.copy(ragSearch = RagSearchState(query = trimmed, loading = true), errorBanner = null) }
-        if (state.value.mode == AppMode.LIVE) {
-            viewModelScope.launch {
-                try {
-                    val client = api ?: error("尚未连接后端")
-                    val (hits, warnings) = client.searchRag(trimmed)
-                    mutate {
-                        it.copy(
-                            ragSearch = RagSearchState(query = trimmed, searched = true, hits = hits, warnings = warnings),
-                            errorBanner = null,
-                        )
-                    }
-                } catch (error: Exception) {
-                    mutate {
-                        it.copy(
-                            ragSearch = RagSearchState(query = trimmed, searched = true),
-                            errorBanner = "知识库检索失败：${messageFor(error)}。可重试或切回演示模式。",
-                        )
-                    }
-                }
-            }
-            return
-        }
-        viewModelScope.launch {
-            delay(240)
-            val hits = DemoFixtures.searchRag(trimmed)
-            mutate {
-                it.copy(
-                    ragSearch = RagSearchState(
-                        query = trimmed,
-                        searched = true,
-                        hits = hits,
-                        warnings = listOf("结果为本地受控演示种子，仅用于静态背景与来源追溯。"),
-                    ),
-                    errorBanner = null,
-                )
-            }
-        }
-    }
-
     fun switchMode(mode: AppMode) {
         if (rejectIfDeleteBlocked()) return
         if (state.value.mode == mode && state.value.connection != ConnectionStatus.OFFLINE) return
@@ -1418,16 +1369,12 @@ class AppViewModel internal constructor(
             storeAuth(auth)
             val consent = auth.consent.toDomain()
             var memoryItems = state.value.memories
-            var liveRag = state.value.ragStatus
             val optionalWarnings = mutableListOf<String>()
             runCatching { client.listMemories() }
                 .onSuccess { result ->
                     memoryItems = result.memories.map { RemoteMappers.memory(it, result.consent.status == "granted") }
                 }
                 .onFailure { optionalWarnings += "记忆列表暂未同步" }
-            runCatching { client.getRagStatus() }
-                .onSuccess { liveRag = it }
-                .onFailure { optionalWarnings += "RAG 状态接口不可用" }
             val trip = state.value.liveTripId?.takeIf { it.isNotBlank() }?.let { tripId ->
                 runCatching { loadLiveTrip(client, tripId) }.getOrNull()
             }
@@ -1451,7 +1398,6 @@ class AppViewModel internal constructor(
                     memoryConsent = consent,
                     memories = memoryItems,
                     memorySearch = MemorySearchState(),
-                    ragStatus = liveRag,
                     currentTrip = trip?.first ?: it.currentTrip,
                     versions = trip?.second ?: it.versions,
                     showConsentPrompt = !consent.asked,
