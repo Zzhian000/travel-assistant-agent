@@ -486,7 +486,7 @@ class TravelApiClient(
             "MEMORY_VERSION_CONFLICT" -> "这条记忆已被更新，请刷新后再编辑"
             "MEMORY_CONSENT_REQUIRED" -> "请先开启长期记忆授权"
             "RATE_LIMITED" -> "请求过于频繁，请稍后重试"
-            "PROVIDER_UNAVAILABLE", "DEPENDENCY_NOT_READY" -> "后端依赖暂不可用，可重试或切换演示模式"
+            "PROVIDER_UNAVAILABLE", "DEPENDENCY_NOT_READY" -> "后端依赖暂不可用，请稍后重试"
             "AUTH_REQUIRED", "TOKEN_EXPIRED", "UNAUTHORIZED" -> "匿名会话已失效，请重新连接"
             else -> ContractLabels.errorKey(fallback)
                 ?: fallback.takeIf { it.isNotBlank() && !it.startsWith("error.") }

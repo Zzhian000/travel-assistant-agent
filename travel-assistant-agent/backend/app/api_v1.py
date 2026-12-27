@@ -74,6 +74,7 @@ from .memory_service import (
     category_allowed,
     update_memory_settings,
     write_episodic_memory,
+    write_preference_memory,
 )
 from .memory_service import (
     list_memories as legacy_list_memories,
@@ -2810,6 +2811,16 @@ def confirm_edit_proposal(
                 settings.memory_episodic_ttl_days,
                 settings.memory_retention_days,
             ),
+            max_rows=settings.max_memory_rows,
+        )
+        write_preference_memory(
+            session,
+            device_id=auth.device_id,
+            session_id=auth.session_id,
+            task_id=proposal.task_id,
+            brief=dict(candidate.get("brief") or {}),
+            default_enabled=settings.memory_default_enabled,
+            retention_days=settings.memory_retention_days,
             max_rows=settings.max_memory_rows,
         )
         session.flush()

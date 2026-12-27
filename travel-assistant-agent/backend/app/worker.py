@@ -17,7 +17,7 @@ from .database import Database, begin_write_transaction, utcnow
 from .errors import ScopeWriteFenceError
 from .events import append_event
 from .graph import LeaseLost, TaskCancelled, TaskTimedOut, run_edit_graph, run_trip_graph
-from .memory_service import write_episodic_memory
+from .memory_service import write_episodic_memory, write_preference_memory
 from .orm import (
     ChangeProposal,
     PlanVersion,
@@ -619,6 +619,16 @@ class TaskWorker:
                     self.settings.memory_episodic_ttl_days,
                     self.settings.memory_retention_days,
                 ),
+                max_rows=self.settings.max_memory_rows,
+            )
+            write_preference_memory(
+                session,
+                device_id=task.device_id,
+                session_id=task.session_id,
+                task_id=task_id,
+                brief=dict(plan.get("brief") or {}),
+                default_enabled=self.settings.memory_default_enabled,
+                retention_days=self.settings.memory_retention_days,
                 max_rows=self.settings.max_memory_rows,
             )
             task.status = "succeeded"

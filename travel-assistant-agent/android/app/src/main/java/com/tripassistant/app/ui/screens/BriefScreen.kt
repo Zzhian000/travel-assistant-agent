@@ -52,9 +52,9 @@ fun BriefScreen(
 ) {
     val validation = BriefEngine.validate(brief)
     val examples = listOf(
-        "2个人去杭州玩3天，12月28日出发，预算6000元，想慢一点，必去西湖",
-        "带父母去成都玩4天，预算8000元，少走路，避开太辣的餐厅",
-        "一个人周末去南京，预算3000元，想逛博物馆和本地小吃",
+        "从湛江出发去北京，玩3天，预算3000元，1个人，想慢一点",
+        "从上海出发去杭州玩3天，2个人，预算6000元，必去西湖",
+        "带父母从广州出发去成都玩4天，预算8000元，少走路",
     )
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -69,7 +69,7 @@ fun BriefScreen(
             )
             Spacer(Modifier.height(8.dp))
             Text(
-                "先用一句自然语言，或直接填结构化字段。Agent 只补合理默认值；关键信息缺失时最多追问 3 项。",
+                    "直接说“从哪里出发、去哪里、玩几天、预算多少”。系统会区分出发地和目的地，关键信息缺失时最多追问 3 项。",
                 style = MaterialTheme.typography.bodyLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -92,7 +92,7 @@ fun BriefScreen(
                     Column {
                         Text("自然语言简报", style = MaterialTheme.typography.titleMedium)
                         Text(
-                            "先走确定性解析快路径；复杂语义再交给后端 Agent，避免无谓模型调用。",
+                            "例如“从湛江出发去北京”，下方会自动识别为出发地湛江、目的地北京。",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.78f),
                         )
@@ -101,12 +101,14 @@ fun BriefScreen(
                 Spacer(Modifier.height(14.dp))
                 OutlinedTextField(
                     value = brief.naturalLanguage,
-                    onValueChange = { onBriefChange(brief.copy(naturalLanguage = it)) },
+                    onValueChange = { value ->
+                        onBriefChange(TravelBrief(naturalLanguage = value))
+                    },
                     modifier = Modifier.fillMaxWidth(),
                     minLines = 3,
                     maxLines = 6,
                     placeholder = {
-                        Text("例如：2个人去杭州玩3天，预算6000元，想慢一点，必去西湖")
+                        Text("例如：从湛江出发去北京，玩3天，预算3000元，1个人")
                     },
                     shape = RoundedCornerShape(18.dp),
                     label = { Text("想去哪里、怎么玩？") },
@@ -119,13 +121,12 @@ fun BriefScreen(
                     examples.forEachIndexed { index, example ->
                         SoftPill(
                             text = when (index) {
-                                0 -> "杭州 · 3日慢游"
-                                1 -> "成都 · 带父母"
-                                else -> "南京 · 单人周末"
+                                0 -> "湛江 → 北京 · 单人3日"
+                                1 -> "上海 → 杭州 · 2人3日"
+                                else -> "广州 → 成都 · 带父母"
                             },
                             onClick = {
-                                onBriefChange(brief.copy(naturalLanguage = example))
-                                onParseNaturalLanguage()
+                                onBriefChange(TravelBrief(naturalLanguage = example))
                             },
                         )
                     }
@@ -146,18 +147,18 @@ fun BriefScreen(
             AppCard {
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     BriefField(
-                        value = brief.destination,
-                        onValueChange = { onBriefChange(brief.copy(destination = it)) },
-                        label = "目的地 *",
-                        placeholder = "杭州",
-                        isError = validation.errors.containsKey("destination"),
-                        modifier = Modifier.weight(1f),
-                    )
-                    BriefField(
                         value = brief.origin,
                         onValueChange = { onBriefChange(brief.copy(origin = it)) },
                         label = "出发地",
-                        placeholder = "上海",
+                        placeholder = "湛江",
+                        modifier = Modifier.weight(1f),
+                    )
+                    BriefField(
+                        value = brief.destination,
+                        onValueChange = { onBriefChange(brief.copy(destination = it)) },
+                        label = "目的地 *",
+                        placeholder = "北京",
+                        isError = validation.errors.containsKey("destination"),
                         modifier = Modifier.weight(1f),
                     )
                 }

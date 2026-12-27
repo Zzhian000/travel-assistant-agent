@@ -5,12 +5,13 @@
 ## 核心流程
 
 1. 接收表单或自然语言需求并组装上下文。
-2. Live 且启用 `MULTI_AGENT_ENABLED` 时，景点搜索、天气查询、酒店推荐三个 HelloAgents `SimpleAgent` 并发检索并共享本地固定版 `amap_mcp_server`，由 MCPTool 自动展开为 `amap_*` 工具；完成后由第四个行程规划专家整合结果。
+2. Live 且启用 `MULTI_AGENT_ENABLED` 时，景点搜索、天气查询、酒店推荐三个 HelloAgents `SimpleAgent` 并发检索并共享本地固定版 `amap_mcp_server`；景点关键词优先必去项或内容类型，不会把“慢节奏/美食”等偏好当景点名。
 3. 将 MCP 返回的 POI、天气和酒店结果规范化并写入证据池；LLM、Agent 或 MCP 任一步失败时回退现有高德/Open-Meteo Provider 与确定性规划器。
-4. 配置 `UNSPLASH_ACCESS_KEY` 时，为已选景点补充 Unsplash 图片 URL、缩略图、摄影师和来源链接；未配置时跳过。
-5. 校验路线、预算、日期和引用。
-6. 将行程版本、证据、任务事件和记忆持久化。
-7. 编辑请求先生成提案和 Diff，用户确认后才创建新版本。
+4. PlannerAgent 输出行前策略、交通、每日餐食/住宿/天气和建议；后端将详情写入每日摘要与时间线说明，并尽量保证每天 3 个候选景点。
+5. 配置 `UNSPLASH_ACCESS_KEY` 时，为已选景点补充 Unsplash 图片 URL、缩略图、摄影师和来源链接；同一行程避免重复图片。
+6. 校验路线、预算、日期和引用。
+7. 将行程版本、证据、任务事件和记忆持久化；首次成功规划与已确认调整自动写入 `travel_preferences`，下一次上下文构建自动召回。
+8. 编辑请求先生成提案和 Diff，用户确认后才创建新版本。
 
 ## 本地运行
 
@@ -24,7 +25,7 @@ pip install -r requirements.lock
 python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
-Windows 激活命令为 `.venv\Scripts\activate`。默认使用内存依赖之外的本地 SQLite Demo 配置，不需要任何 Key。
+Windows 激活命令为 `.venv\Scripts\activate`。该本地 SQLite 配置仅用于后端开发测试；Android APK 固定在线运行，不暴露本地 Demo。
 
 健康检查：
 

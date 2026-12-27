@@ -161,15 +161,25 @@ PLANNER_AGENT_PROMPT = """你是行程规划专家。你的任务是根据景点
 **重要提示:**
 1. weather_info数组必须包含每一天的天气信息
 2. 温度必须是纯数字(不要带°C等单位)
-3. 每天安排2-3个景点
+3. 每天安排2-3个景点，景点名称只能来自输入的“景点信息”，不得把“慢节奏”“本地美食”等偏好词当成景点名
 4. 考虑景点之间的距离和游览时间
 5. 每天必须包含早中晚三餐
-6. 提供实用的旅行建议
-7. **必须包含预算信息**:
+6. 每天的 description 写 150-250 字，说明当天路线逻辑、游玩重点、交通衔接和体力节奏
+7. 每个 attraction 的 description 尽量写 80-180 字；未知门票写“待核实”，不得编造开放时间或精确价格
+8. 每餐写上具体餐食类型、推荐区域/菜品、简短理由和人均估算；每顿酒店写明选择理由、位置优势和参考价格，未知字段写“待核实”
+9. `overall_suggestions` 必须是一份 800-1500 字的完整中文建议，使用简洁分段和小标题，至少包含：
+   - 【行程策略】为什么这样安排
+   - 【往返交通】从出发地到目的地的飞机/高铁/火车等备选、优缺点和大致费用，明确“价格需在购票平台实时核实”
+   - 【预算说明】交通、住宿、餐饮、门票、市内交通和机动费用如何分配
+   - 【预约与避坑】必须预约的场馆、排队/闭馆/天气备选
+   - 【天气与穿衣】结合天气信息给出建议
+   - 【其他提醒】适合人群、步行量、省钱方法
+10. **必须包含预算信息**:
    - 景点门票价格(ticket_price)
    - 餐饮预估费用(estimated_cost)
    - 酒店预估费用(estimated_cost)
    - 预算汇总(budget)包含各项总费用
+11. 只返回一个合法 JSON 对象，不要输出 Markdown 代码块以外的说明文字。
 """
 
 
@@ -923,8 +933,7 @@ class MultiAgentTripPlanner:
         await asyncio.to_thread(self._ensure_agents)
         request = normalize_request(brief)
         city = request["city"]
-        preferences = request["preferences"]
-        keyword = preferences[0] if preferences else "景点"
+        keyword = attraction_search_keyword(request)
         attraction_query = (
             f"请使用amap_maps_text_search工具搜索{city}的{keyword}相关景点。\n"
             f"[TOOL_CALL:amap_maps_text_search:keywords={keyword},city={city}]"
@@ -1088,11 +1097,12 @@ class MultiAgentTripPlanner:
             )
         if not any(day["attraction_names"] for day in daily_attractions):
             raise MultiAgentResponseError("规划 Agent 未给出任何景点名称。")
+        overall_suggestions = compose_overall_suggestions(plan)
         return PlannerResult(
             raw_response=run.response,
             plan=plan,
             daily_attractions=daily_attractions,
-            overall_suggestions=str(plan.get("overall_suggestions") or ""),
+            overall_suggestions=overall_suggestions,
             elapsed_ms=run.elapsed_ms,
         )
 
@@ -1323,10 +1333,12 @@ def normalize_request(brief: dict[str, Any]) -> dict[str, Any]:
         free_text_parts.append(f"避开：{'、'.join(avoid)}")
     return {
         "city": city,
+        "origin": str(brief.get("origin") or "").strip(),
         "start_date": start_date,
         "end_date": end_date,
         "dates": dates,
         "travel_days": len(dates) or int(brief.get("days") or 1),
+        "pace": str(brief.get("pace") or "balanced").strip(),
         "transportation": "、".join(str(item) for item in transport_modes) or "公共交通",
         "accommodation": accommodation,
         "preferences": preferences,
@@ -1334,7 +1346,54 @@ def normalize_request(brief: dict[str, Any]) -> dict[str, Any]:
         "free_text_input": "；".join(item for item in free_text_parts if item),
         "travelers": int(brief.get("travelers") or brief.get("traveler_count") or 1),
         "budget_total": brief.get("budget_total"),
+        "dietary": [str(item).strip() for item in brief.get("dietary") or [] if str(item).strip()],
     }
+
+
+def attraction_search_keyword(request: dict[str, Any]) -> str:
+    """Choose a POI lookup keyword without treating mood/preferences as places."""
+
+    must_visit = [
+        str(item).strip() for item in request.get("must_visit") or [] if str(item).strip()
+    ]
+    if must_visit:
+        return must_visit[0].split("（", 1)[0].split("(", 1)[0][:24]
+    preference_text = " ".join(str(item) for item in request.get("preferences") or [])
+    keyword_map = (
+        (("博物馆", "美术馆", "展馆"), "博物馆"),
+        (("历史", "文化", "古迹", "古建"), "历史文化"),
+        (("公园", "自然", "徒步", "风景"), "公园"),
+        (("亲子", "带娃", "孩子"), "亲子景点"),
+        (("夜景", "夜游"), "夜景"),
+    )
+    for needles, keyword in keyword_map:
+        if any(needle in preference_text for needle in needles):
+            return keyword
+    return "景点"
+
+
+def compose_overall_suggestions(plan: dict[str, Any]) -> str:
+    """Combine both the terse legacy response and the richer planning fields."""
+
+    sections: list[str] = []
+    base = str(plan.get("overall_suggestions") or "").strip()
+    if base:
+        sections.append(base)
+    extra = (
+        ("trip_overview", "【行程策略】"),
+        ("transport_advice", "【往返交通】"),
+        ("budget_advice", "【预算说明】"),
+        ("key_tips", "【关键提醒】"),
+    )
+    for schema_field, heading in extra:
+        value = plan.get(schema_field)
+        if isinstance(value, list):
+            text = "\n".join(f"- {str(item).strip()}" for item in value if str(item).strip())
+        else:
+            text = str(value or "").strip()
+        if text and text not in base:
+            sections.append(f"{heading}\n{text}")
+    return "\n\n".join(sections)[:6000]
 
 
 def build_planner_query(
@@ -1347,12 +1406,17 @@ def build_planner_query(
     query = f"""请根据以下信息生成{request["city"]}的{request["travel_days"]}天旅行计划:
 
 **基本信息:**
+- 出发地: {request.get("origin") or "未明确，请给出交通方式通用建议"}
 - 城市: {request["city"]}
 - 日期: {request["start_date"]} 至 {request["end_date"]}
 - 天数: {request["travel_days"]}天
+- 人数: {request["travelers"]}人
+- 总预算: {request["budget_total"] if request.get("budget_total") not in (None, "") else "未明确"}
+- 节奏: {request["pace"]}
 - 交通方式: {request["transportation"]}
 - 住宿: {request["accommodation"]}
 - 偏好: {", ".join(request["preferences"]) if request["preferences"] else "无"}
+- 饮食/禁忌: {", ".join(request.get("dietary") or []) or "无"}
 
 **景点信息:**
 {attractions}
@@ -1364,12 +1428,14 @@ def build_planner_query(
 {hotels}
 
 **要求:**
-1. 每天安排2-3个景点
+1. 每天安排2-3个来自景点信息的真实景点，不能把偏好或节奏词当景点名
 2. 每天必须包含早中晚三餐
 3. 每天推荐一个具体的酒店(从酒店信息中选择)
-3. 考虑景点之间的距离和交通方式
-4. 返回完整的JSON格式数据
-5. 景点的经纬度坐标要真实准确
+4. 考虑景点之间的距离、游览时长和交通方式
+5. 返回完整的JSON格式数据
+6. 景点的经纬度坐标要真实准确；未知价格明确写“待核实”
+7. 每天描述要具体，包含上午、午餐、下午、晚餐与晚上的节奏
+8. overall_suggestions 写足量、可执行的长建议，包含交通、预算、预约、天气穿衣和避坑
 """
     if request.get("free_text_input"):
         query += f"\n**额外要求:** {request['free_text_input']}"

@@ -49,7 +49,6 @@ fun BudgetScreen(
     trip: TripPlan?,
     errorBanner: String?,
     onRetryConnection: () -> Unit,
-    onSwitchDemo: () -> Unit,
 ) {
     if (trip == null) {
         Column(Modifier.padding(18.dp)) {
@@ -83,8 +82,8 @@ fun BudgetScreen(
                     BannerTone.ERROR,
                     actionLabel = "重试连接",
                     onAction = onRetryConnection,
-                    secondaryActionLabel = "切回演示",
-                    onSecondaryAction = onSwitchDemo,
+                    secondaryActionLabel = null,
+                    onSecondaryAction = null,
                 )
             }
         }
@@ -271,7 +270,7 @@ private fun EvidenceCard(item: EvidenceItem, modifier: Modifier = Modifier) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(item.title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
                     SoftPill(
-                        text = if (item.isDemoSeed) "演示种子" else "用户/规则",
+                        text = if (item.isDemoSeed) "参考数据" else "用户/规则",
                         container = if (item.isDemoSeed) TravelColors.Sand else MaterialTheme.colorScheme.primaryContainer,
                         contentColor = if (item.isDemoSeed) TravelColors.Warning else MaterialTheme.colorScheme.primary,
                     )

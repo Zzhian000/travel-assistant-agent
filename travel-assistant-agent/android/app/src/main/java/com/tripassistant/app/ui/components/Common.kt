@@ -1,7 +1,6 @@
 package com.tripassistant.app.ui.components
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -13,7 +12,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
@@ -24,20 +22,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Cloud
-import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.Error
-import androidx.compose.material.icons.rounded.Home
-import androidx.compose.material.icons.rounded.Memory
-import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -55,19 +45,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import com.tripassistant.app.domain.model.AppMode
-import com.tripassistant.app.domain.model.ConnectionStatus
-import com.tripassistant.app.domain.model.AppTab
 import com.tripassistant.app.ui.theme.TravelColors
 
 @Composable
 fun TravelTopBar(
     title: String,
-    mode: AppMode,
-    connection: ConnectionStatus,
     canNavigateBack: Boolean,
     onBack: () -> Unit,
-    onModeClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Surface(
@@ -89,144 +73,22 @@ fun TravelTopBar(
                 ) {
                     Icon(Icons.Rounded.ArrowBack, contentDescription = null)
                 }
-            } else {
-                BrandMark()
-                Spacer(Modifier.width(10.dp))
             }
             Column(modifier = Modifier.weight(1f)) {
-                if (canNavigateBack || title != "行野") {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleLarge,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (canNavigateBack) {
                     Text(
-                        text = title,
-                        style = MaterialTheme.typography.titleMedium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    if (!canNavigateBack && title != "行野") {
-                        Text(
-                            text = "行野 · 旅行助手",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                } else {
-                    Text(
-                        text = "行野",
-                        style = MaterialTheme.typography.titleLarge,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
-                    Text(
-                        text = "TRAVEL AGENT",
+                        text = "行野 · 旅行助手",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }
-            ModeBadge(
-                mode = mode,
-                connection = connection,
-                onClick = onModeClick,
-            )
-        }
-    }
-}
-
-@Composable
-private fun BrandMark() {
-    Box(
-        modifier = Modifier
-            .size(36.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .background(MaterialTheme.colorScheme.primary),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            text = "行",
-            color = MaterialTheme.colorScheme.onPrimary,
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.Bold,
-        )
-    }
-}
-
-@Composable
-fun ModeBadge(
-    mode: AppMode,
-    connection: ConnectionStatus,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val online = connection == ConnectionStatus.ONLINE
-    val connecting = connection == ConnectionStatus.CONNECTING
-    val label = when {
-        mode == AppMode.DEMO -> "演示模式"
-        online -> "后端在线"
-        connecting -> "连接中"
-        else -> "后端离线"
-    }
-    val tint = when {
-        mode == AppMode.DEMO -> TravelColors.TerracottaDeep
-        online -> TravelColors.Success
-        connecting -> TravelColors.Warning
-        else -> TravelColors.Error
-    }
-    val background = when {
-        mode == AppMode.DEMO -> TravelColors.Sand
-        online -> TravelColors.SuccessSoft
-        connecting -> TravelColors.WarningSoft
-        else -> TravelColors.ErrorSoft
-    }
-    val icon = when {
-        mode == AppMode.DEMO -> Icons.Rounded.Home
-        online -> Icons.Rounded.Cloud
-        else -> Icons.Rounded.CloudOff
-    }
-    Row(
-        modifier = modifier
-            .clip(RoundedCornerShape(50))
-            .background(background)
-            .clickable(role = Role.Button, onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 7.dp)
-            .semantics { contentDescription = "当前$label，点击进入数据与设置" },
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(5.dp),
-    ) {
-        Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(14.dp))
-        Text(label, style = MaterialTheme.typography.labelMedium, color = tint)
-    }
-}
-
-@Composable
-fun TravelBottomBar(
-    selected: AppTab,
-    onSelect: (AppTab) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    NavigationBar(
-        containerColor = MaterialTheme.colorScheme.surface,
-        tonalElevation = 0.dp,
-        modifier = modifier
-            .border(width = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant)
-            .windowInsetsPadding(WindowInsets.navigationBars),
-    ) {
-        AppTab.entries.forEach { tab ->
-            val icon: ImageVector = when (tab) {
-                AppTab.TRIPS -> Icons.Rounded.Home
-                AppTab.MEMORIES -> Icons.Rounded.Memory
-                AppTab.SETTINGS -> Icons.Rounded.Settings
-            }
-            NavigationBarItem(
-                selected = selected == tab,
-                onClick = { onSelect(tab) },
-                icon = { Icon(icon, contentDescription = tab.label) },
-                label = { Text(tab.label, style = MaterialTheme.typography.labelMedium) },
-                colors = NavigationBarItemDefaults.colors(
-                    selectedIconColor = MaterialTheme.colorScheme.primary,
-                    selectedTextColor = MaterialTheme.colorScheme.primary,
-                    indicatorColor = MaterialTheme.colorScheme.primaryContainer,
-                    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                    unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                ),
-            )
         }
     }
 }

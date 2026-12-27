@@ -5,6 +5,8 @@
 
 > **v1.2.0 兼容扩展**：公共路径与请求/响应核心字段保持 v1 兼容；`PlanPlace` 新增可选 `image_url`、`image_thumb_url`、`image_credit`、`image_source_url`，缺省或 `null` 时 Android 维持原有文字布局。`/ready` 新增非阻断的 `multi_agent`、`photos` 检查，以及 `capabilities.multi_agent/agent_count/agent_roles/mcp_style/photos`；没有新增公开 HTTP 路径。四 Agent、共享高德 MCP 与 Unsplash 均在服务端执行。
 
+> **v1.3.0 兼容扩展**：`TripBriefInput` 与 `TripBrief` 新增可选 `origin`，用于保存出发地并避免与目的地混淆；旧请求未提供该字段仍兼容。没有新增公开 HTTP 路径；行程长建议继续通过既有 `summary`/`PlanDay.summary`/`PlanItem.note` 返回。
+
 ## 1. 先冻结的 10 个不可变约定
 
 1. **模式由部署固定**：`APP_MODE=demo` 默认无 Key 可跑，所有结果标演示来源；`APP_MODE=live` 用真实 provider，缺必需依赖时 `/ready` 为 503，不静默拿 seed 冒充实时。响应中的 `mode/degraded/status` 必须如实填写。

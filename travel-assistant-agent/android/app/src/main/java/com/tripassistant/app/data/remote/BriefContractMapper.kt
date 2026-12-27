@@ -17,6 +17,7 @@ object BriefContractMapper {
             else -> listOf("walking")
         }
         return TripBriefInputDto(
+            origin = brief.origin.takeIf { it.isNotBlank() },
             destinations = brief.destination.takeIf { it.isNotBlank() }?.let {
                 listOf(DestinationInputDto(name = it))
             },

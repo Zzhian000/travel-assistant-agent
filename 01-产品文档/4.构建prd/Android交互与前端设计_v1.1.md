@@ -1,11 +1,13 @@
 # 旅行规划agent：Android 交互与前端设计
 
-> 版本：v1.2.0 范围更新｜日期：2026-12-26｜状态：已纳入“4.构建prd”的产品文档更新稿
+> 版本：v1.3.0 范围更新｜日期：2026-12-27｜状态：已纳入“4.构建prd”的产品文档更新稿
 > 评审对象：产品范围、Agent 框架、项目结构、[后端架构评审与工程补充](../6.本地部署/后端架构评审与工程补充_v1.1.md)、`旅游规划Agent架构图.pdf` v1.0，以及 `datawhalechina/hello-agents`。
 > 实现基线：[launch-v1.md](../../travel-assistant-agent/docs/architecture/launch-v1.md)、[memory.md](../../travel-assistant-agent/docs/architecture/memory.md)、[api-v1.yaml](../../travel-assistant-agent/docs/contracts/api-v1.yaml) 与 [contract-summary.md](../../travel-assistant-agent/docs/contracts/contract-summary.md) 冻结稿为客户端契约基线；长期记忆权威为 PostgreSQL（开发 SQLite），本文与实际接口、字段、状态、存储、TTL、清除或运行模式冲突时，以冻结稿为准。
 > 文档边界：本文把产品流程落成 Android 交互、服务端匿名作用域记忆与授权、证据与来源展示、状态所有权、SSE 恢复、版本冲突和可访问性规范。本文仍为评审稿，不代表负责人已批准。
 
 > **v1.2.0 界面边界**：仍只交付 Android APK，不新增 Vue/Web 前端。在线行程卡片新增可选 Unsplash 实拍图：后端返回 `image_url`、`image_thumb_url`、`image_credit`、`image_source_url`，Android 使用 Coil 展示圆角图片与摄影师署名并链接来源页；未配置 Key 或图片加载失败时不改变文字布局。界面不提供 AI 生图、相册保存、长图/海报、PDF 或图片分享。
+
+> **v1.3.0 界面覆盖**：首页默认空态仅显示“请开始您的旅行”；有历史后依次显示“最近行程安排 / 继续安排行程 / 行程安排库”。删除本地演示模式、模式切换、设置页、记忆页与底部导航；首个页面固定为首页。行程页按时间线显示多个景点，并在每天摘要中显示餐食时间、住宿与天气，顶部显示长行前建议。
 
 ## 1. 评审结论
 

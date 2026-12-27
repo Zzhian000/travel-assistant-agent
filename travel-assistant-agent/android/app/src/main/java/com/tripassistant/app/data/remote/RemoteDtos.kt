@@ -112,6 +112,7 @@ data class LockedItemInputDto(
 
 @Serializable
 data class TripBriefInputDto(
+    val origin: String? = null,
     val destinations: List<DestinationInputDto>? = null,
     val start_date: String? = null,
     val end_date: String? = null,

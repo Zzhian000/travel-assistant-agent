@@ -604,24 +604,26 @@ object DemoFixtures {
 
     fun initialState(): AppState = AppState(
         initialized = true,
-        brief = defaultBrief,
-        currentTrip = sampleTrip(),
-        versions = sampleVersions(),
-        memories = seededMemories(),
-        memoryConsent = MemoryConsent(asked = false),
-        connection = ConnectionStatus.LOCAL_DEMO,
-        connectionInfo = ConnectionInfo(
-            checkedAt = SEEDED_AT,
-            message = "本地演示引擎已就绪，无需任何供应商密钥",
-            latencyMs = 0,
+        mode = com.tripassistant.app.domain.model.AppMode.LIVE,
+        brief = TravelBrief(),
+        currentTrip = null,
+        tripHistory = emptyList(),
+        versions = emptyList(),
+        memories = emptyList(),
+        memoryConsent = MemoryConsent(
+            asked = true,
+            granted = true,
+            categories = listOf("preference", "episodic", "semantic"),
         ),
+        connection = ConnectionStatus.CONNECTING,
+        connectionInfo = ConnectionInfo(message = "正在连接后端并准备旅行规划…"),
         identity = AnonymousIdentity(
-            installationId = "demo-installation-local",
-            sessionId = "sess_demo_local",
-            deviceId = "device_demo_local",
-            tokenExpiresAt = "本地演示会话 · 不会上传设备数据",
+            installationId = "00000000-0000-0000-0000-000000000001",
+            sessionId = "",
+            deviceId = "",
+            tokenExpiresAt = "",
         ),
-        showConsentPrompt = true,
+        showConsentPrompt = false,
     )
 
 }

@@ -296,6 +296,7 @@ class LockedItemInput(ContractModel):
 
 
 class TripBriefInput(ContractModel):
+    origin: str | None = Field(default=None, max_length=120)
     destinations: list[DestinationInput] | None = Field(default=None, min_length=1, max_length=3)
     start_date: date | None = None
     end_date: date | None = None
@@ -349,6 +350,7 @@ class Destination(ContractModel):
 
 
 class TripBrief(ContractModel):
+    origin: str | None = None
     destinations: list[Destination] = Field(min_length=1, max_length=3)
     start_date: date
     end_date: date

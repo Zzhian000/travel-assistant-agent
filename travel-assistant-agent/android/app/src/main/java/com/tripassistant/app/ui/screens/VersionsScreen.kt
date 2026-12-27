@@ -179,6 +179,6 @@ private fun sourceLabel(source: String): String = when (source) {
     "initial_task" -> "首次规划"
     "confirmed_proposal" -> "确认提案"
     "restored_version" -> "恢复生成"
-    "concurrent_demo_update" -> "并发演示更新"
+    "concurrent_demo_update" -> "并发更新"
     else -> source.replace('_', ' ')
 }

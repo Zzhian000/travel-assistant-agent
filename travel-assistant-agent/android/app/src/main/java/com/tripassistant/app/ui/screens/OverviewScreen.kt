@@ -99,7 +99,7 @@ fun OverviewScreen(
         item {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 SoftPill(
-                    text = if (trip.demoMode) "演示种子 · 已确认 v${trip.currentVersion}" else "已确认 v${trip.currentVersion}",
+                    text = if (trip.demoMode) "参考数据 · 已确认 v${trip.currentVersion}" else "已确认 v${trip.currentVersion}",
                     container = MaterialTheme.colorScheme.primaryContainer,
                     contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
                 )
@@ -258,7 +258,25 @@ private fun DayHeader(day: ItineraryDay) {
         }
     }
     Spacer(Modifier.height(6.dp))
-    Text(day.summary, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    if (day.summary.isNotBlank()) {
+        AppCard(
+            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+            borderColor = Color.Transparent,
+            contentPadding = 15.dp,
+        ) {
+            Text(
+                text = "当天安排",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.primary,
+            )
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = day.summary,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+        }
+    }
 }
 
 @Composable
@@ -327,6 +345,11 @@ private fun TimelineItem(
             modifier = Modifier.width(66.dp),
             horizontalAlignment = Alignment.End,
         ) {
+            Text(
+                text = timeBand(item.startTime),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.secondary,
+            )
             Text(item.startTime, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
             Text(item.endTime, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
@@ -435,5 +458,15 @@ private fun TimelineItem(
     }
     if (!isLast && item.transitAfter == null) {
         Spacer(Modifier.height(12.dp))
+    }
+}
+
+private fun timeBand(value: String): String {
+    val hour = value.substringBefore(":").toIntOrNull() ?: return "时间待定"
+    return when (hour) {
+        in 0..10 -> "上午"
+        in 11..13 -> "午间"
+        in 14..17 -> "下午"
+        else -> "晚上"
     }
 }

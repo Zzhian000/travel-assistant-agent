@@ -1,6 +1,6 @@
 # 旅行规划agent API Key 与运行配置
 
-> 版本：v1.2.0（配置模板）｜日期：2026-12-26
+> 版本：v1.3.0（配置模板）｜日期：2026-12-27
 > 原则：供应商密钥只配置在服务端；Android APK 不内置模型、地图、Unsplash 或管理端密钥。
 
 ## 1. 运行模式
@@ -64,7 +64,7 @@ UNSPLASH_TIMEOUT_SECONDS=8
 - `TOOL_TIMEOUT_SECONDS=8`
 - `TOOL_CACHE_TTL_SECONDS=900`
 
-四 Agent 的协作结构为：`AttractionSearchAgent`、`WeatherQueryAgent`、`HotelAgent` 并发检索，完成后由 `PlannerAgent` 整合。前三个 Agent 共享 `app.amap_mcp_server` 的 MCP stdio 服务，工具自动展开为 `amap_maps_text_search`、`amap_maps_weather`、`amap_maps_search_detail` 等；MCP Server 代码随后端镜像固定发布，不在运行时通过 `uvx` 下载最新版。
+四 Agent 的协作结构为：`AttractionSearchAgent`、`WeatherQueryAgent`、`HotelAgent` 并发检索，完成后由 `PlannerAgent` 整合。前三个 Agent 共享 `app.amap_mcp_server` 的 MCP stdio 服务，工具自动展开为 `amap_maps_text_search`、`amap_maps_weather`、`amap_maps_search_detail` 等；MCP Server 代码随后端镜像固定发布，不在运行时通过 `uvx` 下载最新版。v1.3.0 默认单次模型输出上限为 4000 token、单任务总上限 24000 token，景点检索词不会采用“慢节奏/美食”等偏好词。
 
 Agent/MCP 依赖固定为 `hello-agents==0.2.9`、`fastmcp==2.14.7`、`mcp==1.30.0`、`huggingface_hub==0.36.2`。任何 Agent、MCP 或规划 JSON 失败都会回退现有受约束 Provider，不生成虚构景点、天气或价格。
 

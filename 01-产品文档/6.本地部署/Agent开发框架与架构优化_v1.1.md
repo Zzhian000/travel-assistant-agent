@@ -1,6 +1,6 @@
 # 旅行规划agent：Agent 开发框架与架构优化
 
-> 版本：v1.2.0 范围更新｜日期：2026-12-26｜状态：已纳入“6.本地部署”的产品文档更新稿
+> 版本：v1.3.0 范围更新｜日期：2026-12-27｜状态：已纳入“6.本地部署”的产品文档更新稿
 > 输入基线：现有作品集文档、`旅游规划Agent架构图.pdf` v1.0、`hello-agents` 通读结论、后端工程评审与用户 `S-005` 范围说明  
 > 实现基线：[launch-v1.md](../../travel-assistant-agent/docs/architecture/launch-v1.md)、[memory.md](../../travel-assistant-agent/docs/architecture/memory.md)、[api-v1.yaml](../../travel-assistant-agent/docs/contracts/api-v1.yaml) 与 [contract-summary.md](../../travel-assistant-agent/docs/contracts/contract-summary.md)；本文与其冲突时，字段、状态、存储、TTL、清除与接口以实现基线为准。
 > 决策范围：明确初步上线版（本文“MVP”）、V1、V2 的技术边界，并给出可直接用于开发的 Agent 主干、数据契约、接口和评测闭环。  
@@ -14,6 +14,8 @@
 > 4. `PlannerAgent`：整合前三个 Agent、用户约束与预算；其选出的景点名必须映射到已有候选证据。
 >
 > 前三个角色共享一个固定版本 `amap_mcp_server`（MCP stdio，`hello-agents==0.2.9`、`fastmcp==2.14.7`、`mcp==1.30.0`），`PlannerAgent` 不持有工具。Unsplash 只在配置 `UNSPLASH_ACCESS_KEY` 后为已选景点补充图片元数据，Android 展示署名，不构成 AI 生图或图片/PDF导出。任何 Agent、MCP、JSON 或证据映射失败都回退既有直接 Provider 和确定性规划；原有认证、任务/SSE、版本提案、预算、长期记忆与删除栅栏保持不变。下方 v1.1 中“多 Agent 不进入本期 / MCP 仅可选 / 模型调用上限 2 / 独立实现”等描述作为历史设计轨迹，以本段 v1.2.0 决策为准。
+
+> **v1.3.0 实现补充**：景点检索词由 `must_visit` 或内容偏好映射得到，明确排除“慢节奏/松弛/美食”等非地点词；PlannerAgent prompt 要求长行程策略、交通、餐食、住宿、预算、预约与天气穿衣建议；Planner 详情写入时间线 `note`/每日摘要。首次成功规划及确认调整会写入 `travel_preferences` 结构化记忆，下一次 `context_build` 自动合并。模型默认输出上限提高到 4000 token、单任务上限 24000 token，调用次数最多 8。
 
 ## 1. 架构结论
 

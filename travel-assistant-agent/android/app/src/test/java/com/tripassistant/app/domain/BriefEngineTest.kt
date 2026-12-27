@@ -99,6 +99,7 @@ class BriefEngineTest {
         assertEquals("2026-12-31", parsed.endDate)
         assertEquals(4, parsed.days)
         assertEquals(listOf("父母"), parsed.companions)
+        assertTrue(parsed.origin.isBlank())
         assertTrue(parsed.arrivalConstraint.isBlank())
         assertTrue(parsed.departureConstraint.isBlank())
         assertTrue(parsed.accommodation.isBlank())
@@ -106,5 +107,48 @@ class BriefEngineTest {
         val validation = BriefEngine.validate(parsed, today)
         assertTrue(validation.isValid)
         assertFalse(validation.needsClarification)
+    }
+
+    @Test
+    fun `origin and destination are distinguished when origin appears first`() {
+        val parsed = BriefEngine.parseNaturalLanguage(
+            "从北京出发，2个人去湛江玩3天，预算5000元，想慢一点",
+            com.tripassistant.app.data.demo.DemoFixtures.defaultBrief,
+            today,
+        )
+        assertEquals("北京", parsed.origin)
+        assertEquals("湛江", parsed.destination)
+        assertEquals(2, parsed.travelers)
+        assertEquals(3, parsed.days)
+        assertEquals("5000", parsed.budgetTotal)
+        assertTrue(parsed.arrivalConstraint.isBlank())
+        assertTrue(parsed.departureConstraint.isBlank())
+        assertTrue(parsed.accommodation.isBlank())
+    }
+
+    @Test
+    fun `compact trip sentence handles origin budget and single traveler`() {
+        val parsed = BriefEngine.parseNaturalLanguage(
+            "从湛江出发去北京，玩3天，3000预算，1个人",
+            TravelBrief(),
+            today,
+        )
+        assertEquals("湛江", parsed.origin)
+        assertEquals("北京", parsed.destination)
+        assertEquals(3, parsed.days)
+        assertEquals("3000", parsed.budgetTotal)
+        assertEquals(1, parsed.travelers)
+    }
+
+    @Test
+    fun `already extracted brief is not overwritten by validation`() {
+        val parsed = BriefEngine.parseNaturalLanguage(
+            "从湛江出发去北京，玩3天，预算3000元，1个人",
+            TravelBrief(),
+            today,
+        ).copy(destination = "天津")
+        val validation = BriefEngine.validate(parsed, today)
+        assertEquals("天津", validation.normalized.destination)
+        assertEquals("湛江", validation.normalized.origin)
     }
 }

@@ -2142,6 +2142,9 @@ components:
       additionalProperties: false
       minProperties: 1
       properties:
+        origin:
+          type: [string, 'null']
+          maxLength: 120
         destinations:
           type: array
           minItems: 1
@@ -2367,6 +2370,9 @@ components:
         - locked_items
         - normalized_at
       properties:
+        origin:
+          type: [string, 'null']
+          maxLength: 120
         destinations:
           type: array
           minItems: 1

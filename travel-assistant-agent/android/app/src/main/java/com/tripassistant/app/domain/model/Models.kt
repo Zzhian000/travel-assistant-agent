@@ -30,12 +30,12 @@ data class TravelBrief(
     val days: Int? = null,
     val travelers: Int = 2,
     val budgetTotal: String = "",
-    val budgetScope: String = "两人总预算 · 舒适型",
+    val budgetScope: String = "总预算",
     val currency: String = "CNY",
     val preferences: List<String> = emptyList(),
-    val pace: String = "松弛",
+    val pace: String = "适中",
     val transport: String = "公共交通 + 步行",
-    val accommodation: String = "西湖东侧 · 地铁便利",
+    val accommodation: String = "",
     val companions: List<String> = emptyList(),
     val mustVisit: List<String> = emptyList(),
     val avoid: List<String> = emptyList(),
@@ -44,7 +44,7 @@ data class TravelBrief(
     val lockedItems: List<String> = emptyList(),
     val dailyStartTime: String = "09:00",
     val dailyEndTime: String = "19:00",
-    val savePreferences: Boolean = false,
+    val savePreferences: Boolean = true,
 )
 
 data class BriefValidation(
@@ -314,7 +314,7 @@ data class MemorySearchState(
 @Serializable
 data class ConnectionInfo(
     val checkedAt: String = "",
-    val message: String = "本地演示引擎已就绪，无需任何供应商密钥",
+    val message: String = "正在连接后端并准备旅行规划…",
     val latencyMs: Long? = null,
 )
 
@@ -333,19 +333,24 @@ data class PendingDelete(
 @Serializable
 data class AppState(
     val initialized: Boolean = false,
-    val mode: AppMode = AppMode.DEMO,
+    val mode: AppMode = AppMode.LIVE,
     val baseUrl: String = BuildConfig.DEFAULT_BASE_URL,
-    val connection: ConnectionStatus = ConnectionStatus.LOCAL_DEMO,
+    val connection: ConnectionStatus = ConnectionStatus.CONNECTING,
     val connectionInfo: ConnectionInfo = ConnectionInfo(),
     val identity: AnonymousIdentity = AnonymousIdentity(),
     val liveTripId: String? = null,
     val brief: TravelBrief = TravelBrief(),
     val currentTrip: TripPlan? = null,
+    val tripHistory: List<TripPlan> = emptyList(),
     val versions: List<PlanVersion> = emptyList(),
     val proposals: List<ChangeProposal> = emptyList(),
     val activeTask: TaskSnapshot? = null,
     val memories: List<MemoryItem> = emptyList(),
-    val memoryConsent: MemoryConsent = MemoryConsent(),
+    val memoryConsent: MemoryConsent = MemoryConsent(
+        asked = true,
+        granted = true,
+        categories = listOf("preference", "episodic", "semantic"),
+    ),
     val memorySearch: MemorySearchState = MemorySearchState(),
     val showConsentPrompt: Boolean = false,
     val pendingClarifications: List<PendingClarification> = emptyList(),
@@ -358,10 +363,4 @@ data class AppState(
 
     val isDeleteBlocked: Boolean
         get() = sessionDeletionState == SessionDeletionState.PENDING_DELETE
-}
-
-enum class AppTab(val route: String, val label: String) {
-    TRIPS("home", "行程"),
-    MEMORIES("memories", "记忆"),
-    SETTINGS("settings", "设置"),
 }

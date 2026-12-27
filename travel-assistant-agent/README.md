@@ -20,6 +20,7 @@ FastAPI API ─────────────┐
                     │    └─ 共享 amap_mcp_server（MCP stdio）
                     ├─ PlannerAgent：整合景点、天气、酒店与用户约束
                     ├─ 高德 POI / 路线、Open-Meteo 备用天气
+                    ├─ 自动偏好记忆：写入并可被下一次规划召回
                     ├─ Unsplash 景点图片（可选，展示署名）
                     ├─ 确定性预算
                     └─ 确定性校验、有限修复与失败回退
@@ -40,7 +41,7 @@ travel-assistant-agent/
 
 ## 快速开始
 
-### 零 Key 启动后端
+### 开发者无 Key 测试后端
 
 需要 Python 3.12 或兼容版本。
 
@@ -52,7 +53,7 @@ pip install -r requirements.lock
 python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
-Windows 激活虚拟环境时使用 `.venv\Scripts\activate`。默认 `APP_MODE=demo`，不调用真实模型、地图或天气服务。
+Windows 激活虚拟环境时使用 `.venv\Scripts\activate`。该命令仅用于开发者接口测试，不调用真实模型、地图或天气服务；Android APK 不提供本地演示模式，始终连接在线后端。
 
 ### Docker Compose
 
@@ -76,8 +77,10 @@ Windows 使用 `gradlew.bat`。Release 构建需要仓库外的签名配置与 H
 
 ## 运行模式
 
-- `APP_MODE=demo`：本地 SQLite、演示数据和确定性规划，可离线运行。
-- `APP_MODE=live`：配置 LLM 与高德后启用 4 Agent/MCP；`MULTI_AGENT_ENABLED=true` 时优先走四 Agent，异常自动回退现有 Provider。
+- `APP_MODE=demo`：仅供后端自动化测试和开发调试，不作为 Android 产品能力。
+- `APP_MODE=live`：APK 唯一运行方式；配置 LLM 与高德后启用 4 Agent/MCP，异常自动回退现有 Provider。
+- Android 首页无行程时只显示“请开始您的旅行”；有历史后显示最近行程、继续安排和行程安排库，不提供设置/记忆页或底部导航。
+- 长期记忆由客户端自动开启并锁定；后端从旅行简报和已确认调整中提炼偏好，下一次规划自动召回。
 - `UNSPLASH_ACCESS_KEY` 为可选图片能力；未配置不影响规划，配置后后端返回图片 URL 与署名，Android 使用 Coil 展示。
 - 外部 Provider 失败时响应会保留状态、来源和降级标记，不用演示数据冒充实时结果。
 

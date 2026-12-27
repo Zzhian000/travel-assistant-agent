@@ -1,6 +1,8 @@
 # 旅行规划agent 上线架构
 
-> 版本：v1.2.0｜日期：2026-12-26
+> 版本：v1.3.0｜日期：2026-12-27
+
+> **v1.3.0 范围**：Android 固定在线后端并移除设置/记忆/底部导航；首页按空态单入口与历史三卡重构；自然语言区分出发地/目的地；PlannerAgent 输出完整行前建议与时间线详情；首次成功规划和已确认调整自动写入 `travel_preferences` 并供下一次规划召回。
 > 适用端：Android（Jetpack Compose）
 > 服务端：FastAPI + LangGraph + HelloAgents 4 Agent + AMap MCP + PostgreSQL
 

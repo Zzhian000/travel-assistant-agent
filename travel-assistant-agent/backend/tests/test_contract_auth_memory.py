@@ -41,6 +41,77 @@ def _memory_payload(**overrides):
     return payload
 
 
+def test_trip_brief_auto_learns_and_reuses_preferences(app, client) -> None:
+    auth = authenticate(client)
+    granted = _consent(
+        client,
+        auth,
+        episodic=True,
+        semantic=False,
+        preference=True,
+        key=f"auto-memory-grant-{uuid.uuid4().hex}",
+    )
+    assert granted.status_code == 200
+
+    first = client.post(
+        "/api/v1/trips/plan",
+        headers=auth_headers(auth, **{"Idempotency-Key": f"auto-memory-plan-{uuid.uuid4().hex}"}),
+        json=full_brief(
+            preferences=["博物馆", "城市漫步"],
+            pace="relaxed",
+            avoid=["河坊街"],
+            transport_modes=["public_transit", "walking"],
+        ),
+    )
+    assert first.status_code == 202
+    drain_worker(app, first.json()["task_id"])
+
+    with app.state.database.session() as session:
+        from sqlalchemy import select
+
+        from app.orm import Memory as MemoryRow
+
+        learned = session.scalar(
+            select(MemoryRow).where(
+                MemoryRow.device_id == auth["session"]["device_scope_id"],
+                MemoryRow.kind == "preference",
+                MemoryRow.key == "travel_preferences",
+            )
+        )
+        assert learned is not None
+        assert learned.source == "auto_learned_from_trip"
+        assert learned.structured_json["preferences"] == ["博物馆", "城市漫步"]
+        assert learned.structured_json["pace"] == "relaxed"
+        assert "河坊街" in learned.structured_json["avoid"]
+
+    second = client.post(
+        "/api/v1/trips/plan",
+        headers=auth_headers(auth, **{"Idempotency-Key": f"auto-memory-plan-{uuid.uuid4().hex}"}),
+        json=full_brief(
+            preferences=[],
+            pace="moderate",
+            avoid=[],
+            transport_modes=["walking"],
+        ),
+    )
+    assert second.status_code == 202
+    drain_worker(app, second.json()["task_id"])
+
+    with app.state.database.session() as session:
+        from sqlalchemy import select
+
+        from app.orm import PlanVersion
+
+        version = session.scalar(
+            select(PlanVersion).where(PlanVersion.trip_id == second.json()["trip_id"])
+        )
+        assert version is not None
+        learned_brief = version.snapshot_json["brief"]
+        assert {"博物馆", "城市漫步"}.issubset(set(learned_brief["preferences"]))
+        assert "河坊街" in learned_brief["avoid"]
+        assert learned_brief["pace"] == "relaxed"
+
+
 def test_frozen_openapi_health_ready_and_auth_renewal(client, app):
     spec_response = client.get("/openapi.json")
     assert spec_response.status_code == 200

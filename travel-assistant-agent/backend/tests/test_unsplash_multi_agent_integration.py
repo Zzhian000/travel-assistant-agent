@@ -130,6 +130,48 @@ def test_provider_hub_caches_unsplash_photo(tmp_path, monkeypatch) -> None:
     assert calls == 1
 
 
+def test_provider_hub_skips_generic_names_and_duplicate_photo(tmp_path, monkeypatch) -> None:
+    settings = _settings(tmp_path, unsplash_access_key="unsplash-secret")
+    database = Database(settings)
+    database.init()
+    calls: list[str] = []
+
+    def fake_get_photo(_self, query: str):
+        calls.append(query)
+        return {
+            "image_url": "https://images.unsplash.com/same-photo",
+            "image_thumb_url": "https://images.unsplash.com/same-thumb",
+            "image_credit": "Photo Maker",
+            "image_source_url": "https://unsplash.com/@maker",
+        }
+
+    monkeypatch.setattr(UnsplashService, "get_photo", fake_get_photo)
+    try:
+        with database.session() as session:
+            hub = ProviderHub(
+                settings,
+                session,
+                device_id="dsc_photo_dedupe",
+                session_id="sess_photo_dedupe",
+                trip_id="trip_photo_dedupe",
+                task_id="task_photo_dedupe",
+            )
+            days = [
+                [
+                    {"evidence_id": "ev_bad", "name": "复合节奏"},
+                    {"evidence_id": "ev_one", "name": "西湖风景名胜区"},
+                    {"evidence_id": "ev_two", "name": "灵隐寺"},
+                ]
+            ]
+            enriched = hub.enrich_places_with_photos(days, "杭州")
+            assert "image_url" not in enriched[0][0]
+            assert enriched[0][1]["image_url"] == "https://images.unsplash.com/same-photo"
+            assert "image_url" not in enriched[0][2]
+            assert all("复合节奏" not in query for query in calls)
+    finally:
+        database.dispose()
+
+
 def test_multi_agent_research_converts_four_agent_evidence(tmp_path) -> None:
     settings = _settings(tmp_path)
     database = Database(settings)
@@ -211,6 +253,7 @@ def test_multi_agent_research_converts_four_agent_evidence(tmp_path) -> None:
             )
 
     brief = {
+        "origin": "上海",
         "destination": "杭州",
         "start_date": "2026-12-28",
         "end_date": "2026-12-28",
@@ -336,7 +379,9 @@ def test_planner_agent_selection_feeds_existing_graph(tmp_path) -> None:
             selected_days, info = _select_candidates_for_day(state, runtime)
             assert info["provider"] == "hello_agents_multi_agent"
             assert info["status"] == "sourced"
-            assert [[item["evidence_id"] for item in day] for day in selected_days] == [["ev_xihu"]]
+            assert [[item["evidence_id"] for item in day] for day in selected_days] == [
+                ["ev_xihu", "ev_lingyin"]
+            ]
             assert hub.metrics["model_calls"] == 1
     finally:
         database.dispose()
@@ -347,6 +392,7 @@ def test_make_plan_keeps_agent_suggestions_and_photo_fields(tmp_path) -> None:
     database = Database(settings)
     database.init()
     brief = {
+        "origin": "上海",
         "destination": "杭州",
         "start_date": "2026-12-28",
         "end_date": "2026-12-28",
@@ -378,8 +424,30 @@ def test_make_plan_keeps_agent_suggestions_and_photo_fields(tmp_path) -> None:
             {
                 "date": "2026-12-28",
                 "description": "西湖文化线",
-                "hotel": {"name": "西湖青年旅舍"},
-                "meals": [{"name": "杭帮菜"}, {"name": "片儿川"}],
+                "transportation": "地铁到龙翔桥后步行，下午环湖不折返。",
+                "attractions": [
+                    {
+                        "name": "西湖风景名胜区",
+                        "description": "从湖滨沿白堤慢走，避开正午人流。",
+                        "visit_duration": 120,
+                        "ticket_price": 0,
+                        "best_time": "上午",
+                    }
+                ],
+                "hotel": {
+                    "name": "西湖青年旅舍",
+                    "type": "青年旅舍",
+                    "estimated_cost": 180,
+                    "why": "靠近地铁且方便第二天继续游览。",
+                },
+                "meals": [
+                    {
+                        "type": "lunch",
+                        "name": "杭帮菜",
+                        "description": "选择本地小馆",
+                        "estimated_cost": 60,
+                    }
+                ],
             }
         ],
         "overall_suggestions": "提前预约并轻装出行。",
@@ -398,8 +466,13 @@ def test_make_plan_keeps_agent_suggestions_and_photo_fields(tmp_path) -> None:
             plan = _make_plan(state, runtime, [[candidate]], llm_info)
             day = plan["days"][0]
             assert "西湖文化线" in day["summary"]
+            assert "交通安排：" in day["summary"]
             assert "西湖青年旅舍" in day["summary"]
             assert "杭帮菜" in day["summary"]
+            assert "午餐建议（约 12:00）：" in day["summary"]
+            assert "从湖滨沿白堤慢走" in day["items"][0]["basis"]
+            assert "西湖风景名胜区" in day["title"]
+            assert plan["title"] == "上海出发 · 杭州 1 日行程"
             assert day["items"][0]["image_credit"] == "Photo Maker"
             assert plan["generation"]["overall_suggestions"] == "提前预约并轻装出行。"
     finally:

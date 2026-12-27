@@ -189,7 +189,9 @@ class AppViewModelPendingDeleteTest {
         assertNull(viewModel.state.value.pendingDelete)
         assertFalse(viewModel.state.value.memories.any { it.content == MEMORY_SECRET })
         assertNotEquals(SESSION_ID, viewModel.state.value.identity.sessionId)
-        assertTrue(viewModel.state.value.identity.sessionId.startsWith("sess_demo_"))
+        assertEquals("", viewModel.state.value.identity.sessionId)
+        assertEquals(AppMode.LIVE, viewModel.state.value.mode)
+        assertTrue(viewModel.state.value.memoryConsent.granted)
         assertTrue(runCatching { StatePayloadCipher(provider).decrypt(originalCiphertext) }.isFailure)
 
         val restarted = StateFileStore(directory, provider).load() as StateLoadResult.Loaded

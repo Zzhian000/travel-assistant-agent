@@ -22,7 +22,7 @@ class Settings(BaseSettings):
     )
 
     app_name: str = "Travel Assistant Agent"
-    app_version: str = "1.2.0"
+    app_version: str = "1.3.0"
     app_mode: str = "demo"
     environment: str = "development"
     public_base_url: str = "http://localhost:8000"
@@ -91,9 +91,9 @@ class Settings(BaseSettings):
     llm_api_key: SecretStr | None = None
     llm_model: str | None = None
     llm_timeout_seconds: float = 20.0
-    llm_max_calls_per_task: int = 2
-    llm_max_output_tokens: int = 2000
-    llm_max_total_tokens_per_task: int = 8000
+    llm_max_calls_per_task: int = 8
+    llm_max_output_tokens: int = 4000
+    llm_max_total_tokens_per_task: int = 24000
 
     map_provider: str = Field(
         default="local_demo",

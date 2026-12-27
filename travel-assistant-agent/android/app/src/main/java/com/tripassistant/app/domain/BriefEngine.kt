@@ -16,7 +16,27 @@ object TripLimits {
 object BriefEngine {
     private val knownDestinations = listOf(
         "杭州", "上海", "北京", "成都", "西安", "三亚", "厦门", "大理", "丽江", "南京",
-        "苏州", "重庆", "广州", "深圳", "青岛", "东京", "京都", "大阪", "新加坡", "首尔",
+        "苏州", "重庆", "广州", "深圳", "青岛", "湛江", "桂林", "长沙", "武汉", "昆明",
+        "哈尔滨", "拉萨", "乌鲁木齐", "海口", "珠海", "泉州", "福州", "合肥", "南昌", "沈阳",
+        "大连", "长春", "太原", "洛阳", "贵阳", "张家界", "黄山", "北海", "香港", "澳门",
+        "东京", "京都", "大阪", "新加坡", "首尔",
+    )
+    private val originPatterns = listOf(
+        Regex("""(?:从|由)\s*([\p{IsHan}A-Za-z·]{2,12}?)\s*(?:出发|启程|动身)"""),
+        Regex("""出发地(?:是|为|[:：])?\s*([\p{IsHan}A-Za-z·]{2,12})"""),
+        Regex("""(?:从|由)\s*([\p{IsHan}A-Za-z·]{2,12}?)\s*(?:到|去|前往)"""),
+        Regex("""^\s*([\p{IsHan}A-Za-z·]{2,12}?)\s*出发"""),
+    )
+    private val destinationPatterns = listOf(
+        Regex(
+            """(?:从|由)\s*[\p{IsHan}A-Za-z·]{2,12}?\s*(?:到|去|前往)\s*""" +
+                """([\p{IsHan}A-Za-z·]{2,12}?)(?=\s*(?:玩|旅游|旅行|待|逛|自由行|[，,。；;]|$|\d))""",
+        ),
+        Regex(
+            """(?:去|前往|到)\s*([\p{IsHan}A-Za-z·]{2,12}?)""" +
+                """(?=\s*(?:玩|旅游|旅行|待|逛|自由行|[，,。；;]|$|\d))""",
+        ),
+        Regex("""目的地(?:是|为|[:：])?\s*([\p{IsHan}A-Za-z·]{2,12})"""),
     )
 
     fun parseNaturalLanguage(
@@ -25,16 +45,30 @@ object BriefEngine {
         today: LocalDate = LocalDate.now(),
     ): TravelBrief {
         if (text.isBlank()) return base
-        val destination = knownDestinations.firstOrNull { it in text }
-            ?: Regex("""(?:去|到|游)([\p{IsHan}]{2,6}?)(?:玩|旅游|旅行|待|\d|，|,|。|$)""")
-                .find(text)?.groupValues?.getOrNull(1)
-            ?: base.destination
+        val explicitOrigin = originPatterns.firstNotNullOfOrNull { pattern ->
+            pattern.find(text)?.groupValues?.getOrNull(1)?.trim()?.takeIf { it.isNotBlank() }
+        }
+        val explicitDestination = destinationPatterns.firstNotNullOfOrNull { pattern ->
+            pattern.find(text)?.groupValues?.getOrNull(1)?.trim()?.takeIf { it.isNotBlank() }
+        }
+        val destinationMention = knownDestinations
+            .mapNotNull { city ->
+                text.indexOf(city)
+                    .takeIf { it >= 0 && city != explicitOrigin }
+                    ?.let { index -> index to city }
+            }
+            .minByOrNull { it.first }
+            ?.second
+        val destination = explicitDestination ?: destinationMention ?: base.destination
+        val destinationChanged = destination.isNotBlank() && destination != base.destination
+        val origin = explicitOrigin ?: if (destinationChanged) "" else base.origin
         val travelers = Regex("""(\d{1,2})\s*(?:个人|人|位)""").find(text)?.groupValues?.getOrNull(1)?.toIntOrNull()
             ?: base.travelers
         val explicitDays = Regex("""(?:玩|待|共)\s*(\d{1,2})\s*天""").find(text)?.groupValues?.getOrNull(1)?.toIntOrNull()
             ?: Regex("""(\d{1,2})\s*天""").find(text)?.groupValues?.getOrNull(1)?.toIntOrNull()
         val days = explicitDays ?: base.days
-        val budget = Regex("""预算\s*(?:约|为)?\s*(\d{3,6})""").find(text)?.groupValues?.getOrNull(1)
+        val budget = Regex("""预算\s*(?:约|为|是)?\s*(\d{3,6})""").find(text)?.groupValues?.getOrNull(1)
+            ?: Regex("""(\d{3,6})\s*(?:元|块)?\s*预算""").find(text)?.groupValues?.getOrNull(1)
             ?: Regex("""(\d{3,6})\s*元""").find(text)?.groupValues?.getOrNull(1)
             ?: base.budgetTotal
         val monthDay = Regex("""(\d{1,2})\s*月\s*(\d{1,2})\s*(?:日|号)""").find(text)
@@ -60,14 +94,13 @@ object BriefEngine {
             }
         }
         val preferences = buildList {
-            addAll(base.preferences)
+            if (!destinationChanged) addAll(base.preferences)
             if (Regex("慢|松弛|轻松|不赶").containsMatchIn(text)) add("慢节奏")
             if (Regex("亲子|带娃|孩子").containsMatchIn(text)) add("亲子友好")
             if (Regex("美食|吃").containsMatchIn(text)) add("本地美食")
             if (Regex("拍照|出片").containsMatchIn(text)) add("摄影友好")
             if (Regex("室内|下雨|雨天").containsMatchIn(text)) add("雨天备选")
         }.distinct()
-        val destinationChanged = destination.isNotBlank() && destination != base.destination
         val mustVisit = Regex("""(?:必去|想去|一定要去)\s*([^，,。；;]+)""")
             .find(text)?.groupValues?.getOrNull(1)
             ?.split("、", "和")
@@ -79,23 +112,24 @@ object BriefEngine {
             ?.split("、", "和")
             ?.map { it.trim() }
             ?.filter { it.isNotBlank() }
-            .orEmpty().ifEmpty { base.avoid }
+            .orEmpty().ifEmpty { if (destinationChanged) emptyList() else base.avoid }
         val pace = when {
             Regex("很慢|躺平|放松").containsMatchIn(text) -> "很松弛"
             Regex("慢|松弛|轻松|不赶").containsMatchIn(text) -> "松弛"
             Regex("紧凑|多逛|暴走").containsMatchIn(text) -> "紧凑"
-            else -> base.pace
+            else -> if (destinationChanged) "适中" else base.pace
         }
         val companions = when {
             Regex("一个人|独自|单人").containsMatchIn(text) -> emptyList()
             Regex("带父母|陪父母|和父母").containsMatchIn(text) -> listOf("父母")
             Regex("亲子|带娃|带孩子").containsMatchIn(text) -> listOf("亲子")
             Regex("伴侣|对象|夫妻").containsMatchIn(text) -> listOf("伴侣")
-            else -> base.companions
+            else -> if (destinationChanged) emptyList() else base.companions
         }
         val parsedTravelers = if (Regex("一个人|独自|单人").containsMatchIn(text)) 1 else travelers
         return base.copy(
             naturalLanguage = text,
+            origin = origin,
             destination = destination,
             startDate = start,
             endDate = end,
@@ -114,7 +148,7 @@ object BriefEngine {
     }
 
     fun validate(input: TravelBrief, today: LocalDate = LocalDate.now()): BriefValidation {
-        val parsed = if (input.naturalLanguage.isNotBlank()) {
+        val parsed = if (input.destination.isBlank() && input.naturalLanguage.isNotBlank()) {
             parseNaturalLanguage(input.naturalLanguage, input, today)
         } else {
             input

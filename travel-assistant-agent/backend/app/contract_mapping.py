@@ -91,10 +91,28 @@ def contract_stage(value: str | None) -> str | None:
 
 def _parse_raw_text(raw: str) -> dict[str, Any]:
     parsed: dict[str, Any] = {}
-    for city in ["杭州", "上海", "北京"]:
-        if city in raw:
-            parsed["destination"] = city
-            break
+    origin_match = (
+        re.search(r"(?:从|由)\s*([\u4e00-\u9fffA-Za-z·]{2,12}?)\s*(?:出发|启程|动身)", raw)
+        or re.search(r"出发地(?:是|为|[:：])?\s*([\u4e00-\u9fffA-Za-z·]{2,12})", raw)
+        or re.search(r"(?:从|由)\s*([\u4e00-\u9fffA-Za-z·]{2,12}?)\s*(?:到|去|前往)", raw)
+    )
+    if origin_match:
+        parsed["origin"] = origin_match.group(1).strip()
+    destination_match = (
+        re.search(
+            r"(?:从|由)\s*[\u4e00-\u9fffA-Za-z·]{2,12}?\s*(?:到|去|前往)\s*"
+            r"([\u4e00-\u9fffA-Za-z·]{2,12}?)(?=\s*(?:玩|旅游|旅行|待|逛|自由行|[，,。；;]|$|\d))",
+            raw,
+        )
+        or re.search(
+            r"(?:去|前往|到)\s*([\u4e00-\u9fffA-Za-z·]{2,12}?)"
+            r"(?=\s*(?:玩|旅游|旅行|待|逛|自由行|[，,。；;]|$|\d))",
+            raw,
+        )
+        or re.search(r"目的地(?:是|为|[:：])?\s*([\u4e00-\u9fffA-Za-z·]{2,12})", raw)
+    )
+    if destination_match:
+        parsed["destination"] = destination_match.group(1).strip()
     dates = re.findall(r"\b(20\d{2}-\d{2}-\d{2})\b", raw)
     if dates:
         parsed["start_date"] = dates[0]
@@ -148,6 +166,7 @@ def legacy_brief_from_request(payload: TripPlanCreateRequest) -> dict[str, Any]:
     ]
     internal = {
         "natural_language": payload.raw_text,
+        "origin": brief_input.origin or raw.get("origin"),
         "destination": destination_name,
         "start_date": brief_input.start_date.isoformat() if brief_input.start_date else None,
         "end_date": brief_input.end_date.isoformat() if brief_input.end_date else None,
@@ -182,6 +201,8 @@ def legacy_brief_from_request(payload: TripPlanCreateRequest) -> dict[str, Any]:
     }
     for key, value in raw.items():
         if internal.get("destination") is None and key == "destination":
+            internal[key] = value
+        if internal.get("origin") is None and key == "origin":
             internal[key] = value
         if internal.get("start_date") is None and key == "start_date":
             internal[key] = value
@@ -323,6 +344,7 @@ def contract_brief_from_internal(
             "intensive": "intensive",
         }.get(str(brief.get("pace")), None)
     return TripBrief(
+        origin=brief.get("origin") or raw_brief.get("origin"),
         destinations=destinations,
         start_date=start_date,
         end_date=end_date,
@@ -547,7 +569,7 @@ def itinerary_plan_contract(
                         entity_id=raw_item.get("place_id"),
                         name=str(raw_item.get("name") or raw_item.get("title") or "未命名地点"),
                         city_code=city_code,
-                        address=None,
+                        address=raw_item.get("address") or None,
                         location=None,
                         image_url=raw_item.get("image_url"),
                         image_thumb_url=raw_item.get("image_thumb_url"),

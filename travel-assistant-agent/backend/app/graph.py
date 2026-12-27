@@ -438,6 +438,13 @@ def _select_candidates_for_day(
     if llm.warning:
         hub.metrics["warnings"].append(llm.warning)
     must_names = {str(name).strip().lower() for name in brief.get("must_visit") or []}
+    ordered_candidates = sorted(
+        candidates,
+        key=lambda item: (
+            0 if any(str(item.get("name") or "").lower() == name for name in must_names) else 1,
+            item.get("name", ""),
+        ),
+    )
     llm_valid = (
         llm.provider in {"openai_compatible", "hello_agents_multi_agent"}
         and llm.status == "sourced"
@@ -449,7 +456,9 @@ def _select_candidates_for_day(
         selected_ids: set[str] = set()
         for choice in llm.choices:
             day_items = [
-                by_id[ev_id] for ev_id in choice.get("evidence_ids") or [] if ev_id in by_id
+                by_id[ev_id]
+                for ev_id in choice.get("evidence_ids") or []
+                if ev_id in by_id and ev_id not in selected_ids
             ]
             selected_days.append(day_items)
             selected_ids.update(item["evidence_id"] for item in day_items)
@@ -465,19 +474,19 @@ def _select_candidates_for_day(
             # Ensure each date has at least one candidate.
             if any(not day for day in selected_days):
                 llm_valid = False
+            else:
+                for day in selected_days:
+                    for candidate in ordered_candidates:
+                        if len(day) >= 3:
+                            break
+                        if candidate["evidence_id"] not in selected_ids:
+                            day.append(candidate)
+                            selected_ids.add(candidate["evidence_id"])
     if not llm_valid:
         selected_days = [[] for _ in dates]
-        ordered = sorted(
-            candidates,
-            key=lambda item: (
-                0 if any(str(item.get("name") or "").lower() == name for name in must_names) else 1,
-                item.get("name", ""),
-            ),
-        )
+        ordered = ordered_candidates
         pace = str(brief.get("pace") or "balanced").lower()
-        capacity = (
-            2 if pace in {"relaxed", "slow", "轻松"} else 4 if pace in {"fast", "紧凑"} else 3
-        )
+        capacity = 4 if pace in {"fast", "intensive", "紧凑"} else 3
         cursor = 0
         for day_index, day in enumerate(selected_days):
             remaining = max(len(ordered) - cursor, 0)
@@ -538,6 +547,7 @@ def _schedule_day(
             "duration_minutes": int(candidate.get("duration_minutes") or 90),
             "evidence_id": candidate["evidence_id"],
             "place_id": candidate.get("place_id"),
+            "address": candidate.get("address") or candidate.get("area") or "",
             "coordinates": candidate.get("coordinates"),
             "price": candidate.get("price"),
             "price_status": candidate.get("price_status", "unknown"),
@@ -549,6 +559,7 @@ def _schedule_day(
             ),
             "provider": candidate.get("provider"),
             "evidence_status": candidate.get("status"),
+            "basis": candidate.get("description") or candidate.get("address") or "",
             "image_url": candidate.get("image_url"),
             "image_thumb_url": candidate.get("image_thumb_url"),
             "image_credit": candidate.get("image_credit"),
@@ -600,6 +611,11 @@ def _make_plan(
         for detail in llm_info.get("agent_day_details") or []
         if isinstance(detail, dict) and detail.get("date")
     }
+    weather_by_date = {
+        str(item.get("date")): item
+        for item in (state.get("multi_agent_context") or {}).get("weather_forecasts") or []
+        if isinstance(item, dict) and item.get("date")
+    }
     days: list[dict[str, Any]] = []
     for index, (date_value, items) in enumerate(zip(dates, selected_days, strict=True), start=1):
         day, _ = _schedule_day(
@@ -610,27 +626,81 @@ def _make_plan(
             hub=runtime.provider_hub,
         )
         detail = agent_days.get(date_value) or {}
+        _enrich_day_items_with_planner_detail(day["items"], detail)
         description = str(detail.get("description") or "").strip()
         hotel = detail.get("hotel") if isinstance(detail.get("hotel"), dict) else {}
-        hotel_name = str(hotel.get("name") or "").strip()
-        meals = [
-            str(meal.get("name") or "").strip()
+        transportation = str(detail.get("transportation") or "").strip()
+        accommodation = str(detail.get("accommodation") or "").strip()
+        summary_lines: list[str] = []
+        if description:
+            summary_lines.append(description)
+        if transportation:
+            summary_lines.append(f"交通安排：{transportation}")
+        summary_lines.extend(
+            line
             for meal in detail.get("meals") or []
-            if isinstance(meal, dict) and str(meal.get("name") or "").strip()
+            if isinstance(meal, dict)
+            for line in (_format_planner_meal(meal),)
+            if line
+        )
+        hotel_line = _format_planner_hotel(hotel, accommodation)
+        if hotel_line:
+            summary_lines.append(hotel_line)
+        weather = weather_by_date.get(date_value)
+        if weather:
+            weather_parts = [
+                str(weather.get("day_weather") or "").strip(),
+                (
+                    f"{weather.get('night_temp')}~{weather.get('day_temp')}℃"
+                    if weather.get("night_temp") is not None and weather.get("day_temp") is not None
+                    else ""
+                ),
+                " ".join(
+                    part
+                    for part in (
+                        str(weather.get("wind_direction") or "").strip(),
+                        str(weather.get("wind_power") or "").strip(),
+                    )
+                    if part
+                ),
+            ]
+            weather_text = "，".join(part for part in weather_parts if part)
+            if weather_text:
+                summary_lines.append(f"天气：{weather_text}")
+        if not summary_lines:
+            summary_lines.extend(
+                _fallback_day_summary_lines(
+                    brief=brief,
+                    items=day["items"],
+                    weather=weather,
+                )
+            )
+        route_names = [
+            str(item.get("name") or "").strip()
+            for item in day["items"]
+            if str(item.get("name") or "").strip()
         ]
-        summary_parts = [
-            description,
-            f"住宿建议：{hotel_name}" if hotel_name else "",
-            f"餐饮建议：{'、'.join(meals[:4])}" if meals else "",
-        ]
-        day["title"] = f"第 {index} 天" + (f" · {description[:32]}" if description else "")
-        day["summary"] = "；".join(part for part in summary_parts if part)[:500]
+        title_subject = " → ".join(route_names[:3]) if route_names else description[:32]
+        day["title"] = f"第 {index} 天" + (f" · {title_subject}" if title_subject else "")
+        day["summary"] = "\n".join(summary_lines)[:2000]
         days.append(day)
+    overall_suggestions = str(llm_info.get("overall_suggestions") or "").strip()
+    if not overall_suggestions:
+        overall_suggestions = _fallback_overall_suggestions(
+            brief=brief,
+            days=days,
+            weather_by_date=weather_by_date,
+        )
     return {
         "plan_id": new_id("plan"),
         "trip_id": state["trip_id"],
         "status": "draft",
-        "title": f"{brief.get('destination')} {len(dates)} 日行程",
+        "title": (
+            f"{str(brief.get('origin') or '').strip()}出发 · "
+            if str(brief.get("origin") or "").strip()
+            else ""
+        )
+        + f"{brief.get('destination')} {len(dates)} 日行程",
         "destination": brief.get("destination"),
         "start_date": brief.get("start_date"),
         "end_date": brief.get("end_date"),
@@ -647,11 +717,255 @@ def _make_plan(
         "generation": {
             "planner_provider": llm_info.get("provider", "deterministic_local"),
             "planner_status": llm_info.get("status", "demo"),
-            "overall_suggestions": str(llm_info.get("overall_suggestions") or "")[:2000],
+            "overall_suggestions": overall_suggestions[:6000],
             "is_realtime": False,
         },
         "generated_at": utcnow().isoformat(),
     }
+
+
+def _time_band(value: str) -> str:
+    try:
+        hour = int(str(value).split(":", 1)[0])
+    except (TypeError, ValueError):
+        return "时间待定"
+    if hour <= 10:
+        return "上午"
+    if hour <= 13:
+        return "午间"
+    if hour <= 17:
+        return "下午"
+    return "晚上"
+
+
+def _fallback_day_summary_lines(
+    *,
+    brief: dict[str, Any],
+    items: list[dict[str, Any]],
+    weather: dict[str, Any] | None,
+) -> list[str]:
+    destination = str(brief.get("destination") or "目的地").strip()
+    scheduled = [
+        f"{_time_band(str(item.get('start_time') or ''))} "
+        f"{item.get('start_time', '')}–{item.get('end_time', '')} "
+        f"游览{item.get('name', '景点')}"
+        for item in sorted(items, key=lambda value: str(value.get("start_time") or ""))
+    ]
+    lines: list[str] = []
+    if scheduled:
+        lines.append("今日时间安排：" + "；".join(scheduled) + "。")
+    lines.append(
+        "餐饮建议：早餐在住宿附近解决；午餐优先选择当天景点周边、无需大幅折返的本地餐馆；"
+        "晚餐可回到住宿片区，按预算和排队情况灵活选择。价格为估算，以到店为准。"
+    )
+    transport = "、".join(str(item) for item in brief.get("transport_modes") or []) or str(
+        brief.get("transport") or "公共交通 + 步行"
+    )
+    lines.append(f"交通建议：市内以{transport}为主，跨景点移动预留 20–45 分钟机动时间。")
+    accommodation = str(brief.get("accommodation") or "").strip()
+    lines.append(
+        f"住宿建议（晚上入住）：{accommodation or destination + '市中心、靠近地铁且方便次日出发的区域'}。"
+    )
+    if weather:
+        lines.append(
+            "天气："
+            + "，".join(
+                part
+                for part in (
+                    str(weather.get("day_weather") or "").strip(),
+                    (
+                        f"{weather.get('night_temp')}~{weather.get('day_temp')}℃"
+                        if weather.get("night_temp") is not None
+                        and weather.get("day_temp") is not None
+                        else ""
+                    ),
+                )
+                if part
+            )
+        )
+    return lines
+
+
+def _fallback_overall_suggestions(
+    *,
+    brief: dict[str, Any],
+    days: list[dict[str, Any]],
+    weather_by_date: dict[str, dict[str, Any]],
+) -> str:
+    origin = str(brief.get("origin") or "出发地").strip()
+    destination = str(brief.get("destination") or "目的地").strip()
+    travelers = int(brief.get("travelers") or brief.get("traveler_count") or 1)
+    budget = brief.get("budget_total")
+    budget_text = f"约 ¥{budget}" if budget not in (None, "") else "尚未确定，建议出发前补齐"
+    route_text = "；".join(
+        f"第 {day.get('day', index)} 天 "
+        + " → ".join(str(item.get("name") or "景点") for item in day.get("items") or [])
+        for index, day in enumerate(days, start=1)
+    )
+    transport_modes = list(brief.get("transport_modes") or [])
+    transport_text = "、".join(str(item) for item in transport_modes) or str(
+        brief.get("transport") or "公共交通 + 步行"
+    )
+    weather_values = list(weather_by_date.values())
+    if weather_values:
+        temperatures = [
+            int(value)
+            for item in weather_values
+            for value in (item.get("night_temp"), item.get("day_temp"))
+            if value not in (None, "")
+        ]
+        weather_text = (
+            f"出行期间约有 {weather_values[0].get('day_weather') or '多云'}，"
+            + (f"气温约 {min(temperatures)}–{max(temperatures)}℃，" if temperatures else "")
+            + "按早晚温差准备外套、舒适步行鞋和雨具。"
+        )
+    else:
+        weather_text = "出发前 3 天查看实时天气，按早晚温差准备外套和舒适步行鞋。"
+
+    return "\n\n".join(
+        [
+            (
+                "【行程策略】\n"
+                f"这是从{origin}前往{destination}的 {len(days)} 天 {travelers} 人行程。"
+                f"{route_text}。路线按片区串联，减少折返；每天保留用餐和休息弹性，遇到闭馆或天气变化时优先替换同片区项目。"
+            ),
+            (
+                "【往返与市内交通】\n"
+                f"跨城可选高铁、火车或飞机，优先级应结合出发时间、行李和实时票价决定；"
+                "票价与班次必须在 12306、航司或购票平台实时核实。"
+                f"市内主要使用{transport_text}，为换乘和步行预留缓冲。"
+            ),
+            (
+                "【预算说明】\n"
+                f"总预算为{budget_text}，建议按往返交通、住宿、餐饮、门票活动、市内交通、购物机动和应急预留七类拆分。"
+                "本页金额为规划估算，不代表实时票价；未确认的项目请在出发前复核。"
+            ),
+            (
+                "【预约与避坑】\n"
+                "热门博物馆、宫殿、景区和演出通常需要实名预约，务必通过官方小程序或官网确认开放日和入场时段；"
+                "景区周边餐饮先看明码标价，不把多个跨区景点硬塞进同一天。"
+            ),
+            ("【天气与穿衣】\n" + weather_text),
+        ]
+    )
+
+
+def _enrich_day_items_with_planner_detail(
+    items: list[dict[str, Any]],
+    detail: dict[str, Any],
+) -> None:
+    raw_attractions = [
+        item
+        for item in detail.get("attractions") or []
+        if isinstance(item, dict) and str(item.get("name") or "").strip()
+    ]
+    for item in items:
+        name = str(item.get("name") or "").strip().casefold()
+        matched = next(
+            (
+                candidate
+                for candidate in raw_attractions
+                if name
+                and (
+                    str(candidate.get("name") or "").strip().casefold() == name
+                    or str(candidate.get("name") or "").strip().casefold() in name
+                    or name in str(candidate.get("name") or "").strip().casefold()
+                )
+            ),
+            None,
+        )
+        if matched is None:
+            continue
+        notes: list[str] = []
+        description = str(
+            matched.get("description") or matched.get("tips") or matched.get("reason") or ""
+        ).strip()
+        if description:
+            notes.append(description)
+        visit_duration = matched.get("visit_duration") or matched.get("duration_minutes")
+        if visit_duration not in (None, ""):
+            notes.append(f"建议游览约 {visit_duration} 分钟")
+        ticket_price = matched.get("ticket_price")
+        if ticket_price not in (None, ""):
+            notes.append(f"参考门票约 ¥{ticket_price}（以官方实时信息为准）")
+        best_time = str(matched.get("best_time") or "").strip()
+        if best_time:
+            notes.append(f"建议时段：{best_time}")
+        if notes:
+            item["basis"] = "\n".join(notes)
+        if item.get("price") is None:
+            numeric_ticket = _numeric_value(ticket_price)
+            if numeric_ticket is not None:
+                item["price"] = numeric_ticket
+                item["price_status"] = "estimated"
+        planner_category = str(matched.get("category") or "").strip()
+        if planner_category:
+            item["planner_category"] = planner_category
+
+
+def _numeric_value(value: Any) -> float | None:
+    if isinstance(value, bool) or value in (None, ""):
+        return None
+    if isinstance(value, (int, float)):
+        return float(value)
+    matched = re.search(r"\d+(?:\.\d+)?", str(value))
+    return float(matched.group(0)) if matched else None
+
+
+def _format_planner_meal(meal: dict[str, Any]) -> str:
+    name = str(meal.get("name") or "").strip()
+    description = str(meal.get("description") or "").strip()
+    if not name and not description:
+        return ""
+    raw_type = str(meal.get("type") or "").strip().lower()
+    type_label = {
+        "breakfast": "早餐",
+        "lunch": "午餐",
+        "dinner": "晚餐",
+        "snack": "加餐",
+    }.get(raw_type, "餐饮")
+    time_label = {
+        "breakfast": "约 08:00",
+        "lunch": "约 12:00",
+        "dinner": "约 18:00",
+        "snack": "约 15:00",
+    }.get(raw_type, "")
+    label = f"{type_label}建议" + (f"（{time_label}）" if time_label else "")
+    cost = meal.get("estimated_cost")
+    cost_text = f"（约 ¥{cost}）" if cost not in (None, "") else ""
+    body = name or "灵活选择当地餐馆"
+    if description:
+        body += f" — {description}"
+    return f"{label}：{body}{cost_text}"
+
+
+def _format_planner_hotel(hotel: dict[str, Any], accommodation: str) -> str:
+    name = str(hotel.get("name") or "").strip()
+    if not name and not accommodation:
+        return ""
+    head_parts = [part for part in (name, accommodation) if part]
+    head = " / ".join(dict.fromkeys(head_parts)) if head_parts else "住宿建议"
+    details: list[str] = []
+    for field, label in (
+        ("area", "区域"),
+        ("type", "类型"),
+        ("price_range", "价格区间"),
+        ("estimated_cost", "预估"),
+        ("rating", "评分"),
+        ("distance", "位置"),
+        ("description", "理由"),
+        ("why", "理由"),
+    ):
+        value = hotel.get(field)
+        if value in (None, ""):
+            continue
+        text = str(value).strip()
+        if label == "预估" and isinstance(value, (int, float)):
+            text = f"¥{text}"
+        if label == "理由" and any(existing.startswith("理由：") for existing in details):
+            continue
+        details.append(f"{label}：{text}")
+    return f"住宿建议（晚上入住）：{head}" + (f"（{'；'.join(details)}）" if details else "")
 
 
 def _memory_scope_context(brief: dict[str, Any]) -> dict[str, Any]:
@@ -725,6 +1039,24 @@ def _apply_memory_context(
                 if enriched.get(field) is None:
                     enriched[field] = float(incoming)
                     used = True
+            elif field == "pace":
+                current_pace = str(enriched.get(field) or "").strip().lower()
+                if not current_pace or current_pace in {"balanced", "moderate"}:
+                    normalized_pace = {
+                        "relaxed": "relaxed",
+                        "slow": "relaxed",
+                        "舒缓": "relaxed",
+                        "松弛": "relaxed",
+                        "balanced": "balanced",
+                        "moderate": "balanced",
+                        "适中": "balanced",
+                        "intensive": "fast",
+                        "fast": "fast",
+                        "紧凑": "fast",
+                    }.get(str(incoming).strip().lower(), str(incoming).strip())
+                    if normalized_pace and normalized_pace != current_pace:
+                        enriched[field] = normalized_pace
+                        used = True
             elif not enriched.get(field):
                 enriched[field] = str(incoming)
                 used = True

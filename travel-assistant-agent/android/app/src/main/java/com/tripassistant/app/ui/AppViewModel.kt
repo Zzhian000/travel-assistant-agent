@@ -46,6 +46,7 @@ import com.tripassistant.app.domain.model.TaskSnapshot
 import com.tripassistant.app.domain.model.TaskStage
 import com.tripassistant.app.domain.model.TaskStatus
 import com.tripassistant.app.domain.model.TravelBrief
+import com.tripassistant.app.domain.model.TripPlan
 import com.tripassistant.app.security.CredentialVault
 import com.tripassistant.app.security.TokenVault
 import kotlinx.coroutines.CancellationException
@@ -75,8 +76,7 @@ object AppRoutes {
     const val BUDGET = "budget"
     const val EDIT = "edit"
     const val VERSIONS = "versions"
-    const val MEMORIES = "memories"
-    const val SETTINGS = "settings"
+    const val HISTORY = "history"
 }
 
 private const val LEGACY_EMULATOR_BASE_URL = "http://10.0.2.2:8000/api/v1"
@@ -191,38 +191,63 @@ class AppViewModel internal constructor(
         val loadResult = store.load()
         val corruptReason = (loadResult as? StateLoadResult.Corrupt)?.reason
         if (corruptReason != null) runCatching { vault.clear() }
-        val base = (loadResult as? StateLoadResult.Loaded)?.state ?: DemoFixtures.initialState()
+        val loaded = (loadResult as? StateLoadResult.Loaded)?.state
+        val base = loaded ?: AppState(baseUrl = BuildConfig.DEFAULT_BASE_URL)
         val installationId = base.identity.installationId.takeIf { isUuid(it) } ?: UUID.randomUUID().toString()
-        val demoToken = vault.read(TOKEN_DEMO) ?: "demo_atk_${UUID.randomUUID()}".also {
-            runCatching { vault.save(TOKEN_DEMO, it) }
+        val legacyDemoState = base.currentTrip?.demoMode == true ||
+            base.identity.sessionId.startsWith("sess_demo") ||
+            (base.mode == AppMode.DEMO && base.identity.sessionId.isBlank())
+        val policyVersion = base.memoryConsent.policyVersion.ifBlank { "memory-policy-v1" }
+        val lockedConsent = lockedMemoryConsent(policyVersion, base.memoryConsent.updatedAt)
+        val liveHistory = if (legacyDemoState) {
+            emptyList()
+        } else {
+            syncTripHistory(base.tripHistory, base.currentTrip)
         }
-        val demoIdentity = base.identity.copy(
+        val currentTrip = if (legacyDemoState) {
+            null
+        } else {
+            base.currentTrip?.takeUnless { it.demoMode } ?: liveHistory.firstOrNull()
+        }
+        val identity = base.identity.copy(
             installationId = installationId,
-            sessionId = base.identity.sessionId.ifBlank { "sess_demo_${installationId.take(8)}" },
-            deviceId = base.identity.deviceId.ifBlank { "demo_scope_${installationId.take(8)}" },
-            tokenExpiresAt = base.identity.tokenExpiresAt.ifBlank { "本地演示会话 · 不会上传设备数据" },
+            sessionId = if (legacyDemoState) "" else base.identity.sessionId,
+            deviceId = if (legacyDemoState) "" else base.identity.deviceId,
+            tokenExpiresAt = if (legacyDemoState) "" else base.identity.tokenExpiresAt,
         )
         val hydrated = base.copy(
             initialized = true,
-            mode = if (base.pendingDelete != null) AppMode.LIVE else base.mode,
-            connection = if (base.pendingDelete != null) ConnectionStatus.CONNECTING else base.connection,
+            mode = AppMode.LIVE,
+            connection = ConnectionStatus.CONNECTING,
+            connectionInfo = ConnectionInfo(
+                checkedAt = now(),
+                message = "正在连接后端并准备旅行规划…",
+            ),
             baseUrl = if (
                 !BuildConfig.DEBUG &&
                 base.baseUrl.trim().trimEnd('/') == LEGACY_EMULATOR_BASE_URL
             ) {
                 BuildConfig.DEFAULT_BASE_URL
             } else {
-                base.baseUrl
+                base.baseUrl.ifBlank { BuildConfig.DEFAULT_BASE_URL }
             },
-            identity = demoIdentity,
-            brief = migrateLegacyBrief(base.brief),
-            showConsentPrompt = base.pendingDelete == null && !base.memoryConsent.asked,
-            pendingClarifications = if (base.activeTask?.status == TaskStatus.AWAITING_INPUT) {
+            identity = identity,
+            brief = if (legacyDemoState) TravelBrief() else migrateLegacyBrief(base.brief),
+            liveTripId = currentTrip?.tripId,
+            currentTrip = currentTrip,
+            tripHistory = liveHistory,
+            versions = if (legacyDemoState) emptyList() else base.versions,
+            proposals = if (legacyDemoState) emptyList() else base.proposals,
+            activeTask = if (legacyDemoState) null else base.activeTask,
+            memories = if (legacyDemoState) emptyList() else base.memories,
+            memoryConsent = lockedConsent,
+            showConsentPrompt = false,
+            pendingClarifications = if (!legacyDemoState && base.activeTask?.status == TaskStatus.AWAITING_INPUT) {
                 base.pendingClarifications.ifEmpty { buildClarifications(base.brief) }
             } else {
-                base.pendingClarifications
+                emptyList()
             },
-            errorBanner = corruptReason ?: base.errorBanner,
+            errorBanner = corruptReason ?: if (legacyDemoState) null else base.errorBanner,
         )
         _state.value = hydrated
         enqueuePersist()
@@ -230,11 +255,7 @@ class AppViewModel internal constructor(
             retryPendingDeleteInternal()
             return
         }
-        when {
-            hydrated.mode == AppMode.LIVE -> launchConnection(reportErrors = false)
-            hydrated.activeTask?.status in setOf(TaskStatus.QUEUED, TaskStatus.RUNNING) &&
-                hydrated.activeTask?.kind == TaskKind.PLAN -> resumeDemoPlan()
-        }
+        launchConnection(reportErrors = false)
     }
 
     private suspend fun persistAwait(snapshot: AppState) {
@@ -252,6 +273,52 @@ class AppViewModel internal constructor(
 
     fun updateBrief(brief: TravelBrief) = mutate { it.copy(brief = brief, errorBanner = null) }
 
+    fun startNewTrip() {
+        if (rejectIfDeleteBlocked()) return
+        mutate {
+            it.copy(
+                brief = TravelBrief(),
+                liveTripId = null,
+                versions = emptyList(),
+                proposals = emptyList(),
+                activeTask = null,
+                pendingClarifications = emptyList(),
+                errorBanner = null,
+                globalMessage = null,
+            )
+        }
+    }
+
+    fun openHistoryTrip(tripId: String) {
+        if (rejectIfDeleteBlocked()) return
+        val cached = state.value.tripHistory.firstOrNull { it.tripId == tripId } ?: return
+        mutate {
+            it.copy(
+                currentTrip = cached,
+                liveTripId = tripId,
+                versions = emptyList(),
+                proposals = emptyList(),
+                activeTask = null,
+                errorBanner = null,
+            )
+        }
+        if (!apiConnected()) return
+        viewModelScope.launch {
+            val client = api ?: return@launch
+            runCatching { loadLiveTrip(client, tripId) }.onSuccess { loaded ->
+                mutate {
+                    it.copy(
+                        currentTrip = loaded.first,
+                        versions = loaded.second,
+                        liveTripId = tripId,
+                        connection = ConnectionStatus.ONLINE,
+                        errorBanner = null,
+                    )
+                }
+            }
+        }
+    }
+
     fun parseNaturalLanguageBrief() {
         if (rejectIfDeleteBlocked()) return
         val current = state.value.brief
@@ -264,7 +331,11 @@ class AppViewModel internal constructor(
             it.copy(
                 brief = parsed,
                 errorBanner = null,
-                globalMessage = "已用结构化快路径提取简报；请检查并补充字段",
+                globalMessage = if (parsed.origin.isNotBlank()) {
+                    "已识别：${parsed.origin}出发 → ${parsed.destination.ifBlank { "目的地待补充" }}"
+                } else {
+                    "已识别目的地：${parsed.destination.ifBlank { "待补充" }}"
+                },
             )
         }
     }
@@ -279,15 +350,7 @@ class AppViewModel internal constructor(
         }
         val brief = validation.normalized
         mutate { it.copy(brief = brief, errorBanner = null, globalMessage = null) }
-        if (state.value.mode == AppMode.LIVE) {
-            submitLivePlan(brief)
-        } else if (validation.needsClarification) {
-            createClarificationTask(validation.clarifications.map {
-                PendingClarification(id = it.id, prompt = it.prompt, hint = it.hint)
-            })
-        } else {
-            startDemoPlan(brief)
-        }
+        submitLivePlan(brief)
     }
 
     private fun startDemoPlan(brief: TravelBrief) {
@@ -579,7 +642,7 @@ class AppViewModel internal constructor(
         val task = state.value.activeTask ?: return
         if (state.value.mode == AppMode.LIVE) {
             if (!apiConnected()) {
-                _state.update { it.copy(errorBanner = "后端未连接，请先重试连接或切回演示模式") }
+                _state.update { it.copy(errorBanner = "后端未连接，请重试连接") }
                 return
             }
             viewModelScope.launch {
@@ -793,27 +856,20 @@ class AppViewModel internal constructor(
         }
     }
 
+    @Suppress("UNUSED_PARAMETER")
     fun setMemoryConsent(granted: Boolean) {
         if (rejectIfDeleteBlocked()) return
-        val current = state.value
-        if (current.mode == AppMode.LIVE) {
-            setLiveMemoryConsent(granted)
-            return
-        }
-        val result = MemoryManager.setConsent(current.memories, current.memoryConsent, granted, now())
         mutate {
             it.copy(
-                memories = result.memories,
-                memoryConsent = result.consent,
+                memoryConsent = lockedMemoryConsent(
+                    it.memoryConsent.policyVersion,
+                    now(),
+                ),
                 showConsentPrompt = false,
-                globalMessage = if (granted) {
-                    "长期记忆已开启；可随时查看、编辑、删除或清空"
-                } else {
-                    "已保留当前会话；不会写入或召回长期记忆"
-                },
                 errorBanner = null,
             )
         }
+        setLiveMemoryConsent(true)
     }
 
     fun addMemory(draft: MemoryDraft) {
@@ -1025,41 +1081,14 @@ class AppViewModel internal constructor(
         }
     }
 
+    @Suppress("UNUSED_PARAMETER")
     fun switchMode(mode: AppMode) {
         if (rejectIfDeleteBlocked()) return
-        if (state.value.mode == mode && state.value.connection != ConnectionStatus.OFFLINE) return
-        if (mode == AppMode.DEMO) {
-            liveObservationJob?.cancel()
-            planJob?.cancel()
-            api = null
-            mutate {
-                it.copy(
-                    mode = AppMode.DEMO,
-                    connection = ConnectionStatus.LOCAL_DEMO,
-                    connectionInfo = ConnectionInfo(
-                        checkedAt = now(),
-                        message = "本地演示引擎已就绪，无需任何供应商密钥",
-                        latencyMs = 0,
-                    ),
-                    identity = if (it.identity.sessionId.startsWith("sess_demo")) {
-                        it.identity
-                    } else {
-                        it.identity.copy(
-                            sessionId = "sess_demo_${it.identity.installationId.take(8)}",
-                            tokenExpiresAt = "本地演示会话 · 不会上传设备数据",
-                        )
-                    },
-                    errorBanner = null,
-                    globalMessage = "已切回本地演示模式；当前已保存版本仍可离线查看",
-                )
-            }
-            return
-        }
         mutate {
             it.copy(
                 mode = AppMode.LIVE,
                 connection = ConnectionStatus.CONNECTING,
-                connectionInfo = ConnectionInfo(checkedAt = now(), message = "正在检查后端并创建匿名会话…"),
+                connectionInfo = ConnectionInfo(checkedAt = now(), message = "正在连接后端并创建匿名会话…"),
                 errorBanner = null,
             )
         }
@@ -1276,14 +1305,17 @@ class AppViewModel internal constructor(
         return DemoFixtures.initialState().copy(
             identity = com.tripassistant.app.domain.model.AnonymousIdentity(
                 installationId = installationId,
-                sessionId = "sess_demo_${installationId.take(8)}",
-                deviceId = "demo_scope_${installationId.take(8)}",
-                tokenExpiresAt = "本地演示会话 · 不会上传设备数据",
+                sessionId = "",
+                deviceId = "",
+                tokenExpiresAt = "",
             ),
             baseUrl = current.baseUrl,
             initialized = true,
             pendingDelete = null,
-            showConsentPrompt = true,
+            mode = AppMode.LIVE,
+            connection = ConnectionStatus.CONNECTING,
+            memoryConsent = lockedMemoryConsent(current.memoryConsent.policyVersion, now()),
+            showConsentPrompt = false,
         )
     }
 
@@ -1305,7 +1337,14 @@ class AppViewModel internal constructor(
 
     private fun mutate(persist: Boolean = true, transform: (AppState) -> AppState): AppState {
         if (_state.value.isDeleteBlocked) return _state.value
-        val next = _state.updateAndGetCompat(transform)
+        val next = _state.updateAndGetCompat { current ->
+            val transformed = transform(current)
+            transformed.copy(
+                mode = AppMode.LIVE,
+                showConsentPrompt = false,
+                tripHistory = syncTripHistory(transformed.tripHistory, transformed.currentTrip),
+            )
+        }
         if (persist) enqueuePersist(next)
         return next
     }
@@ -1367,12 +1406,28 @@ class AppViewModel internal constructor(
             }
             if (state.value.isDeleteBlocked) return
             storeAuth(auth)
-            val consent = auth.consent.toDomain()
-            var memoryItems = state.value.memories
             val optionalWarnings = mutableListOf<String>()
+            var consent = auth.consent.toDomain()
+            if (!consent.granted) {
+                runCatching {
+                    client.updateMemoryConsent(
+                        granted = true,
+                        policyVersion = consent.policyVersion.ifBlank { "memory-policy-v1" },
+                    )
+                }.onSuccess { updated ->
+                    consent = updated.toDomain()
+                }.onFailure {
+                    optionalWarnings += "自动开启旅行记忆将在下次连接重试"
+                }
+            }
+            val lockedConsent = lockedMemoryConsent(
+                consent.policyVersion,
+                consent.updatedAt,
+            )
+            var memoryItems = state.value.memories
             runCatching { client.listMemories() }
                 .onSuccess { result ->
-                    memoryItems = result.memories.map { RemoteMappers.memory(it, result.consent.status == "granted") }
+                    memoryItems = result.memories.map { RemoteMappers.memory(it, true) }
                 }
                 .onFailure { optionalWarnings += "记忆列表暂未同步" }
             val trip = state.value.liveTripId?.takeIf { it.isNotBlank() }?.let { tripId ->
@@ -1395,12 +1450,12 @@ class AppViewModel internal constructor(
                         deviceId = auth.deviceScopeId,
                         tokenExpiresAt = auth.expiresAt,
                     ),
-                    memoryConsent = consent,
+                    memoryConsent = lockedConsent,
                     memories = memoryItems,
                     memorySearch = MemorySearchState(),
                     currentTrip = trip?.first ?: it.currentTrip,
                     versions = trip?.second ?: it.versions,
-                    showConsentPrompt = !consent.asked,
+                    showConsentPrompt = false,
                     errorBanner = null,
                     globalMessage = optionalWarnings.takeIf { it.isNotEmpty() }?.joinToString("；"),
                 )
@@ -1417,7 +1472,7 @@ class AppViewModel internal constructor(
                         message = "连接失败：${messageFor(error)}",
                     ),
                     errorBanner = if (reportErrors || it.mode == AppMode.LIVE) {
-                        "无法连接后端：${messageFor(error)}。本地已保存数据不会丢失，可重试或切回演示模式。"
+                        "无法连接后端：${messageFor(error)}。请检查网络后重试。"
                     } else {
                         it.errorBanner
                     },
@@ -1438,7 +1493,7 @@ class AppViewModel internal constructor(
             if (!apiConnected()) {
                 connectLiveInternal(reportErrors = false)
                 if (!apiConnected()) {
-                    _state.update { it.copy(errorBanner = "后端未连接，规划尚未提交。可重试连接或切回演示模式。") }
+                    _state.update { it.copy(errorBanner = "后端未连接，规划尚未提交，请重试连接。") }
                     return@launch
                 }
             }
@@ -1790,21 +1845,18 @@ class AppViewModel internal constructor(
         return mapped.ifEmpty { state.value.versions }
     }
 
+    @Suppress("UNUSED_PARAMETER")
     private fun setLiveMemoryConsent(granted: Boolean) {
         if (!apiConnected()) {
-            val local = MemoryManager.setConsent(
-                state.value.memories,
-                state.value.memoryConsent,
-                granted,
-                now(),
-            )
             mutate {
                 it.copy(
-                    memories = local.memories,
-                    memoryConsent = local.consent,
+                    memoryConsent = lockedMemoryConsent(
+                        it.memoryConsent.policyVersion,
+                        now(),
+                    ),
                     showConsentPrompt = false,
                     memorySearch = MemorySearchState(),
-                    errorBanner = "后端当前离线：授权选择暂存本机，重连后会与后端状态同步。",
+                    errorBanner = null,
                 )
             }
             return
@@ -1813,25 +1865,28 @@ class AppViewModel internal constructor(
             val client = api ?: return@launch
             try {
                 val consentDto = client.updateMemoryConsent(
-                    granted = granted,
+                    granted = true,
                     policyVersion = state.value.memoryConsent.policyVersion,
                 )
                 val list = client.listMemories()
                 mutate {
                     it.copy(
-                        memoryConsent = consentDto.toDomain(),
-                        memories = list.memories.map { memory -> RemoteMappers.memory(memory, consentDto.status == "granted") },
+                        memoryConsent = lockedMemoryConsent(
+                            consentDto.policy_version,
+                            consentDto.updated_at,
+                        ),
+                        memories = list.memories.map { memory -> RemoteMappers.memory(memory, true) },
                         showConsentPrompt = false,
                         memorySearch = MemorySearchState(),
                         errorBanner = null,
-                        globalMessage = if (granted) "长期记忆已开启并同步" else "长期记忆已关闭；当前会话仍可使用",
+                        globalMessage = "行野已自动记住本次旅行偏好",
                     )
                 }
             } catch (error: Exception) {
                 _state.update {
                     it.copy(
                         showConsentPrompt = false,
-                        errorBanner = "更新记忆授权失败：${messageFor(error)}。可稍后在记忆页重试。",
+                        errorBanner = "旅行记忆将在重新连接后自动开启。",
                     )
                 }
             }
@@ -1882,6 +1937,33 @@ class AppViewModel internal constructor(
         const val TOKEN_ACCESS = "anonymous_access_token"
         const val TOKEN_DEVICE_CREDENTIAL = "device_credential"
     }
+}
+
+internal fun lockedMemoryConsent(
+    policyVersion: String,
+    updatedAt: String,
+): MemoryConsent = MemoryConsent(
+    asked = true,
+    granted = true,
+    categories = listOf("preference", "episodic", "semantic"),
+    policyVersion = policyVersion.ifBlank { "memory-policy-v1" },
+    updatedAt = updatedAt,
+)
+
+internal fun syncTripHistory(
+    history: List<TripPlan>,
+    current: TripPlan?,
+    limit: Int = 20,
+): List<TripPlan> {
+    val cleanHistory = history.filterNot { it.demoMode }.distinctBy { it.tripId }
+    if (current == null || current.demoMode) return cleanHistory.take(limit)
+    val existingIndex = cleanHistory.indexOfFirst { it.tripId == current.tripId }
+    val merged = if (existingIndex >= 0) {
+        cleanHistory.toMutableList().also { it[existingIndex] = current }
+    } else {
+        listOf(current) + cleanHistory
+    }
+    return merged.take(limit)
 }
 
 private fun MemoryConsentDto.toDomain(): MemoryConsent {

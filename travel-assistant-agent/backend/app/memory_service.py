@@ -894,3 +894,189 @@ def write_episodic_memory(
         memory_enabled=True,
         max_rows=max_rows,
     )
+
+
+def write_preference_memory(
+    session: Session,
+    *,
+    device_id: str,
+    session_id: str,
+    task_id: str,
+    brief: dict[str, Any],
+    default_enabled: bool,
+    retention_days: int = 365,
+    max_rows: int | None = None,
+) -> Memory | None:
+    """Persist stable preferences inferred from a trip brief for later trips."""
+
+    lock_writable_scope(session, device_id)
+    setting = get_device_setting(session, device_id, default_enabled)
+    if not category_allowed(setting, "preference"):
+        return None
+
+    list_fields = (
+        "preferences",
+        "avoid",
+        "dietary",
+        "accessibility",
+        "hard_constraints",
+        "transport_modes",
+    )
+    incoming: dict[str, Any] = {}
+    for field in list_fields:
+        raw_values = brief.get(field) or []
+        if isinstance(raw_values, str):
+            raw_values = [raw_values]
+        cleaned = list(dict.fromkeys(str(item).strip() for item in raw_values if str(item).strip()))
+        if cleaned:
+            incoming[field] = cleaned
+
+    raw_pace = str(brief.get("pace") or "").strip()
+    pace = {
+        "relaxed": "relaxed",
+        "slow": "relaxed",
+        "松弛": "relaxed",
+        "很松弛": "relaxed",
+        "balanced": "balanced",
+        "moderate": "balanced",
+        "适中": "balanced",
+        "intensive": "fast",
+        "fast": "fast",
+        "紧凑": "fast",
+    }.get(raw_pace.lower(), raw_pace)
+    if pace in {"relaxed", "balanced", "fast"}:
+        incoming["pace"] = pace
+
+    accommodation = str(brief.get("accommodation") or "").strip()[:120]
+    if accommodation and any(
+        token in accommodation
+        for token in ("经济", "青旅", "民宿", "市中心", "地铁", "安静", "干净", "舒适", "交通便利")
+    ):
+        incoming["accommodation"] = accommodation
+
+    if not incoming:
+        return None
+
+    key = "travel_preferences"
+    now = utcnow()
+    expires_at = now + timedelta(days=max(1, retention_days))
+    existing = session.scalar(
+        select(Memory).where(
+            Memory.device_id == device_id,
+            Memory.kind == "preference",
+            Memory.key == key,
+        )
+    )
+    merged: dict[str, Any] = dict(existing.structured_json or {}) if existing else {}
+    for field, value in incoming.items():
+        if isinstance(value, list):
+            previous = merged.get(field)
+            previous_list = previous if isinstance(previous, list) else []
+            merged[field] = list(dict.fromkeys([*previous_list, *value]))
+        else:
+            merged[field] = value
+
+    content_parts: list[str] = []
+    preferences = merged.get("preferences") or []
+    if preferences:
+        content_parts.append(f"旅行偏好：{'、'.join(str(item) for item in preferences)}")
+    if merged.get("pace"):
+        content_parts.append(
+            "节奏偏好："
+            + {"relaxed": "松弛", "balanced": "适中", "fast": "紧凑"}.get(
+                str(merged["pace"]), str(merged["pace"])
+            )
+        )
+    if merged.get("transport_modes"):
+        content_parts.append(
+            f"交通偏好：{'、'.join(str(item) for item in merged['transport_modes'])}"
+        )
+    if merged.get("accommodation"):
+        content_parts.append(f"住宿偏好：{merged['accommodation']}")
+    if merged.get("avoid"):
+        content_parts.append(f"尽量避免：{'、'.join(str(item) for item in merged['avoid'])}")
+    if merged.get("dietary"):
+        content_parts.append(f"饮食要求：{'、'.join(str(item) for item in merged['dietary'])}")
+    if merged.get("accessibility"):
+        content_parts.append(
+            f"无障碍要求：{'、'.join(str(item) for item in merged['accessibility'])}"
+        )
+    content = "；".join(content_parts) + "。后续规划默认沿用，除非用户在本次对话中明确更改。"
+
+    payload = MemoryCreate(
+        kind="preference",
+        key=key,
+        content=content[:8000],
+        structured=merged,
+        source="auto_learned_from_trip",
+        source_ref=f"task:{task_id}:preferences",
+        confidence=0.92,
+        consent=True,
+        status="active",
+        metadata={
+            "namespace": "travel.preferences",
+            "importance": 0.9,
+            "valid_from": now.isoformat(),
+            "valid_until": expires_at.isoformat(),
+            "scope_context": {},
+            "evidence_refs": [f"task:{task_id}:brief"],
+            "revision": int((existing.metadata_json or {}).get("revision", 1)) + 1
+            if existing
+            else 1,
+            "recall_count": int((existing.metadata_json or {}).get("recall_count", 0))
+            if existing
+            else 0,
+            "policy_version": setting.policy_version,
+            "source_created_at": (existing.metadata_json or {}).get(
+                "source_created_at", now.isoformat()
+            )
+            if existing
+            else now.isoformat(),
+        },
+        expires_at=expires_at,
+    )
+
+    if existing:
+        if (
+            max_rows is not None
+            and (existing.status != "active" or not existing.consent)
+            and _active_long_term_count(
+                session,
+                device_id=device_id,
+                now=now,
+                exclude_memory_id=existing.memory_id,
+            )
+            >= max_rows
+        ):
+            return None
+        redact_memory_idempotency(
+            session,
+            scope=device_id,
+            memory_ids=[existing.memory_id],
+        )
+        existing.content = payload.content
+        existing.structured_json = payload.structured
+        existing.source = payload.source
+        existing.source_ref = payload.source_ref
+        existing.confidence = payload.confidence
+        existing.consent = True
+        existing.status = "active"
+        existing.metadata_json = dict(payload.metadata)
+        existing.expires_at = payload.expires_at
+        existing.updated_at = now
+        _upsert_vector(session, existing, existing.updated_at)
+        return existing
+
+    if (
+        max_rows is not None
+        and _active_long_term_count(session, device_id=device_id, now=now) >= max_rows
+    ):
+        return None
+    return create_memory_in_session(
+        session,
+        device_id=device_id,
+        session_id=session_id,
+        payload=payload,
+        memory_enabled=True,
+        max_rows=max_rows,
+    )

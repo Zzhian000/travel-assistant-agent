@@ -409,6 +409,7 @@ class ProviderHub:
         if not service.enabled:
             return selected_days
         seen: set[str] = set()
+        used_images: set[str] = set()
         cache_context = {
             **self._cache_context(),
             "provider_version": "unsplash-api-v1",
@@ -422,7 +423,7 @@ class ProviderHub:
                 if len(seen) > 8:
                     break
                 name = str(candidate.get("name") or "").strip()
-                if not name:
+                if not name or name in {"景点", "酒店", "美食", "慢节奏", "复合节奏", "小节奏"}:
                     continue
                 queries = [
                     " ".join(part for part in (name, destination, "China landmark") if part),
@@ -444,8 +445,10 @@ class ProviderHub:
                     except Exception as exc:  # noqa: BLE001 - photo failure is non-blocking
                         error = exc
                         continue
-                if photo:
+                image_url = str((photo or {}).get("image_url") or "").strip()
+                if photo and image_url and image_url not in used_images:
                     candidate.update(photo)
+                    used_images.add(image_url)
                 elif error is not None:
                     self._record_error("unsplash", error)
                     self.budget.record_warning(
@@ -591,12 +594,25 @@ class ProviderHub:
         )
 
         def call() -> list[dict[str, Any]]:
-            keywords = " ".join(["景点", *preferences[:2], *must_visit[:4]])
+            preference_text = " ".join(preferences)
+            keyword = "景点"
+            for needles, mapped in (
+                (("博物馆", "美术馆", "展馆"), "博物馆"),
+                (("历史", "文化", "古迹", "古建"), "历史文化"),
+                (("公园", "自然", "徒步", "风景"), "公园"),
+                (("亲子", "带娃", "孩子"), "亲子景点"),
+                (("夜景", "夜游"), "夜景"),
+            ):
+                if any(needle in preference_text for needle in needles):
+                    keyword = mapped
+                    break
+            if must_visit:
+                keyword = must_visit[0]
             response = httpx.get(
                 "https://restapi.amap.com/v3/place/text",
                 params={
                     "key": api_key,
-                    "keywords": keywords.strip() or "景点",
+                    "keywords": keyword,
                     "city": destination,
                     "offset": 12,
                     "page": 1,

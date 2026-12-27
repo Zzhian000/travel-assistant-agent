@@ -127,7 +127,7 @@ fun ProgressScreen(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 SoftPill(
                     text = when {
-                        mode == AppMode.DEMO -> "本地演示流"
+                        mode == AppMode.DEMO -> "在线规划"
                         connectionMessage.contains("轮询") -> "SSE 已切轮询"
                         else -> "SSE + Last-Event-ID"
                     },

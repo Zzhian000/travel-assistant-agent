@@ -44,7 +44,7 @@ object ContractLabels {
         messageKey == "warning.budget.unknown_price" || code == "UNKNOWN_PRICE" ->
             "仍有费用尚待核实；未知项不会按 0 元计入已知合计。"
         messageKey == "warning.source.seed_demo" || code == "SEED_DEMO_SOURCE" ->
-            "当前使用演示种子资料，不代表实时票价、天气或开放状态。"
+            "当前使用参考数据，票价、天气与开放状态请在出发前核实。"
         messageKey == "warning.plan.generic" || code == "PLAN_WARNING" ->
             "行程包含一项需行前确认的资料或约束，请展开来源核对。"
         else -> "行程包含一项需要出发前核实的提示。"
@@ -75,13 +75,13 @@ object ContractLabels {
         "live_provider" -> "实时服务"
         "user_provided" -> "用户提供"
         "user_provided_controlled" -> "受控用户输入"
-        "seed_demo" -> "演示种子"
+        "seed_demo" -> "参考数据"
         "estimated" -> "估算来源"
         else -> "来源待核实"
     }
 
     fun provider(value: String): String = when (value) {
-        "local_demo" -> "本地演示"
+        "local_demo" -> "参考数据"
         "deterministic_local" -> "确定性快路径"
         "user_input" -> "用户简报"
         "unavailable" -> "暂不可用"
@@ -132,7 +132,7 @@ object ContractLabels {
         return when {
             value == "error.proposal.generation_failed" -> "调整提案生成失败，当前版本未被修改；可重试或修改指令。"
             value.startsWith("error.task.") -> "规划任务未通过校验或执行失败，当前版本未被覆盖；可修改简报后重试。"
-            value.startsWith("error.weather.") -> "实时天气能力暂不可用，请重试或使用演示模式。"
+            value.startsWith("error.weather.") -> "实时天气能力暂不可用，请稍后重试。"
             value.startsWith("error.provider.") -> "所需外部服务暂不可用，可稍后重试。"
             value.startsWith("error.") -> "请求未能完成，请重试。"
             else -> value

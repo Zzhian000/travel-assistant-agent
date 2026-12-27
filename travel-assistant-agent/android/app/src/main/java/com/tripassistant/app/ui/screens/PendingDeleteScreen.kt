@@ -194,7 +194,7 @@ fun PendingDeleteScreen(
                     }
                     Spacer(Modifier.height(10.dp))
                     GuidanceLine("请检查 Wi-Fi 或移动网络；网络恢复、回到应用或冷启动时，会优先自动重试同一幂等键。")
-                    GuidanceLine("确认前，规划、记忆、调整、模式切换与地址修改均被阻断，不继续使用旧匿名会话。")
+                    GuidanceLine("确认前，规划、记忆与调整均被阻断，不继续使用旧匿名会话。")
                     GuidanceLine("确认后，将清除本机密文、临时/备份文件、Token 与 Keystore 密钥，再原子重建全新匿名身份。")
                 }
             }

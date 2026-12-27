@@ -20,6 +20,8 @@ from app.multi_agent import (
     MultiAgentResponseError,
     MultiAgentTripPlanner,
     PersistentMCPTool,
+    attraction_search_keyword,
+    compose_overall_suggestions,
     create_recording_mcp_tool,
     parse_mcp_json,
 )
@@ -367,6 +369,33 @@ def test_planner_maps_daily_attractions_to_existing_candidate_ids() -> None:
     assert choices[0]["evidence_ids"] == ["ev_museum", "ev_bund"]
     assert choices[1]["evidence_ids"] == ["ev_bund"]
     assert choices[0]["hotel"]["name"] == "上海人民广场酒店"
+
+
+def test_attraction_keyword_never_treats_pace_or_food_mood_as_place() -> None:
+    request = {
+        "preferences": ["慢节奏", "本地美食"],
+        "must_visit": [],
+    }
+    assert attraction_search_keyword(request) == "景点"
+    assert attraction_search_keyword({"preferences": ["慢节奏"], "must_visit": []}) == "景点"
+    assert (
+        attraction_search_keyword({"preferences": ["慢节奏"], "must_visit": ["西湖风景名胜区"]})
+        == "西湖风景名胜区"
+    )
+
+
+def test_compose_overall_suggestions_keeps_rich_sections() -> None:
+    composed = compose_overall_suggestions(
+        {
+            "overall_suggestions": "总体建议",
+            "trip_overview": "每天按片区安排，减少折返。",
+            "transport_advice": ["高铁约 3 小时", "票价以12306为准"],
+            "key_tips": ["热门场馆提前预约"],
+        }
+    )
+    assert "【行程策略】" in composed
+    assert "【往返交通】" in composed
+    assert "【关键提醒】" in composed
 
 
 def test_mcp_json_parser_accepts_wrapped_and_nested_json() -> None:
